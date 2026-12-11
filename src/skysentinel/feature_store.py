@@ -15,8 +15,9 @@ from .features import RAW_COLUMNS, RAW_STRING_COLUMNS, feature_columns
 
 log = logging.getLogger(__name__)
 
-RAW_FG = ("raw_observations", 1)
-FEATURE_FG = ("weather_aqi_features", 1)
+# v2 (2026-12-11): adds day-ahead NWP columns (D14). v1 groups are left untouched.
+RAW_FG = ("raw_observations", 2)
+FEATURE_FG = ("weather_aqi_features", 2)
 INT_COLUMNS = {"n_fallback", "n_imputed", "hour", "day_of_week", "month", "day_of_year", "is_weekend"}
 
 

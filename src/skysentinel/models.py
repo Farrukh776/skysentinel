@@ -40,7 +40,7 @@ CLIP = {"aqi": (0, 500), "temperature_c": (-20, 60), "precip_mm": (0, None), "ra
         "humidity_pct": (0, 100), "uv_index": (0, None), "wind_speed_ms": (0, None)}
 
 # never model inputs: data-quality counters and the raw circular angle
-EXCLUDED_FEATURES = {"n_fallback", "n_imputed", "wind_dir_deg", "wind_dir_deg_lag24"}
+EXCLUDED_FEATURES = {"n_fallback", "n_imputed", "wind_dir_deg", "wind_dir_deg_lag24", "nwp24_wind_dir_deg"}
 
 
 MIN_FEATURE_COVERAGE = 0.95
@@ -271,8 +271,11 @@ class Sarimax(Component):
 # ----------------------------------------------------------------------------- LSTM
 LSTM_INPUTS = ["aqi", "pm2_5", "pm10", "o3", "no2", "temperature_c", "humidity_pct", "precip_mm",
                "rain_prob", "uv_index", "wind_speed_ms", "wind_u", "wind_v", "pressure_hpa", "cloud_pct",
-               "omaq_aqi", "hour_sin", "hour_cos", "doy_sin", "doy_cos"]
-LOG_INPUTS = {"aqi", "pm2_5", "pm10", "precip_mm", "omaq_aqi"}
+               "omaq_aqi", "hour_sin", "hour_cos", "doy_sin", "doy_cos",
+               # day-ahead NWP for t+24 (D14)
+               "nwp24_temperature_c", "nwp24_humidity_pct", "nwp24_precip_mm", "nwp24_wind_speed_ms",
+               "nwp24_wind_u", "nwp24_wind_v", "nwp24_pressure_hpa", "nwp24_cloud_pct", "nwp24_shortwave_wm2"]
+LOG_INPUTS = {"aqi", "pm2_5", "pm10", "precip_mm", "omaq_aqi", "nwp24_precip_mm"}
 LSTM_OUTPUTS = ["aqi", "temperature_c", "precip_mm", "rain_prob", "humidity_pct", "uv_index",
                 "wind_speed_ms", "wind_u", "wind_v"]
 

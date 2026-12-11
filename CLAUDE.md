@@ -60,5 +60,6 @@ docs/               BRIEF, PROGRESS, DECISIONS, REPORT
   - `aqicn_`: AQICN
   - `om_`: Open-Meteo weather
   - `omaq_`: Open-Meteo air quality
+  - `nwp24_`: Open-Meteo day-ahead forecast **for t+24, stored at origin t** (it was published at or before t; D14)
 - **Target names** come from `config.TARGETS`.
 - **AQI** is always on the US EPA 0–500 scale. OpenWeather's own 1–5 band is converted in `aqi.py`.

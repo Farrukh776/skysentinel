@@ -22,7 +22,11 @@ RAW_COLUMNS = [
     "om_temperature_c", "om_humidity_pct", "om_precip_mm", "om_rain_prob", "om_uv_index",
     "om_wind_speed_ms", "om_wind_dir_deg", "om_pressure_hpa", "om_cloud_pct",
     "omaq_aqi", "omaq_pm2_5", "omaq_pm10",
+    # day-ahead NWP forecasts aligned to origin: value forecast for t+24, available at t (D14)
+    "nwp24_temperature_c", "nwp24_humidity_pct", "nwp24_precip_mm", "nwp24_wind_speed_ms",
+    "nwp24_wind_dir_deg", "nwp24_pressure_hpa", "nwp24_cloud_pct", "nwp24_shortwave_wm2",
 ]
+NWP_COLUMNS = [c for c in RAW_COLUMNS if c.startswith("nwp24_")]
 RAW_STRING_COLUMNS = ["aqicn_station"]
 
 # canonical column -> source columns in priority order (first = primary).
@@ -46,7 +50,7 @@ FUSION = {
     "cloud_pct": ["om_cloud_pct", "ow_cloud_pct"],
 }
 # Secondary sources are kept as their own features too ("keep both" option of the brief).
-SIDE_FEATURES = ["omaq_aqi"]
+SIDE_FEATURES = ["omaq_aqi"] + NWP_COLUMNS
 
 # Fallback values get shifted by the median offset to the primary (additive bias),
 # only for metrics where an additive bias makes sense.
@@ -56,7 +60,8 @@ OFFSET_WINDOW_H = 14 * 24 + 1
 
 # Imputation (D8)
 MAX_GAP_H = 3
-STEP_VARS = {"precip_mm", "rain_prob", "wind_dir_deg"}  # not interpolated: forward-fill only
+STEP_VARS = {"precip_mm", "rain_prob", "wind_dir_deg",  # not interpolated: forward-fill only
+             "nwp24_precip_mm", "nwp24_wind_dir_deg"}
 CLIP = {"aqi": (0, 500), "humidity_pct": (0, 100), "rain_prob": (0, 100), "cloud_pct": (0, 100),
         "uv_index": (0, None), "precip_mm": (0, None), "wind_speed_ms": (0, None),
         "pm2_5": (0, None), "pm10": (0, None)}
@@ -176,6 +181,13 @@ def add_derived_features(df: pd.DataFrame) -> pd.DataFrame:
         new[f"{c}_roll24"] = s.rolling(24, min_periods=18).mean()
         new[f"{c}_lag24"] = s.shift(24)
     new["wind_dir_deg_lag24"] = df["wind_dir_deg"].shift(24)
+    # NWP: wind vector, and the change the forecast expects between now and t+24
+    nrad = np.deg2rad(df["nwp24_wind_dir_deg"])
+    new["nwp24_wind_u"] = -df["nwp24_wind_speed_ms"] * np.sin(nrad)
+    new["nwp24_wind_v"] = -df["nwp24_wind_speed_ms"] * np.cos(nrad)
+    for c in ("temperature_c", "humidity_pct", "wind_speed_ms", "pressure_hpa", "cloud_pct"):
+        new[f"nwp24_{c}_change"] = df[f"nwp24_{c}"] - df[c]
+    new["nwp24_precip_mm_sum24"] = df["nwp24_precip_mm"].rolling(24, min_periods=18).sum()
     new["aqi_roll24_max"] = df["aqi"].rolling(24, min_periods=18).max()
     new["precip_mm_sum24"] = df["precip_mm"].rolling(24, min_periods=18).sum()
     return pd.concat([df, pd.DataFrame(new, index=df.index)], axis=1)

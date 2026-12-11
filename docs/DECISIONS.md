@@ -214,4 +214,45 @@ Code is in `src/skysentinel/models.py` and `training.py`; the entry point is `sc
 
 **Registry:** `skysentinel_forecaster` v1 holds 31 metrics; the bundle is `forecaster.joblib` with every component. It was verified by downloading it from the registry and producing a forecast.
 
-**Next improvement (not done):** add numerical-weather-prediction features, i.e. the forecast for t+24 that was issued at time t (Open-Meteo's Previous Runs API). Professional 24-hour forecasts rely on these, and they would likely give far more skill than persistence-based features, especially for temperature, wind and rain.
+**Follow-up:** NWP features were added the same day (D14), and v2 replaced v1.
+
+## D14: Day-ahead NWP forecast features (2026-12-11)
+**Why:** v1 beat persistence by only 2–24%. Its features describe the past, while real 24-hour forecasts start from a numerical weather prediction (NWP).
+
+**Source:** the Open-Meteo **Previous Runs API**, which is free and needs no key. It gives `<var>_previous_day1`, the value for hour T from the model run issued **one day earlier** (lead 24–47 h).
+- Variables: temperature, humidity, precipitation, wind speed and direction, pressure, cloud cover, and shortwave radiation (a proxy for UV).
+- Not available: rain probability and UV.
+
+**No leakage:** the value is shifted back 24 hours and stored at **origin t** as `nwp24_<metric>`. It is the forecast for t+24 that was already published at t. A unit test (`tests/test_nwp.py`) checks the alignment.
+
+**Training equals serving:** the live pipeline calls the same endpoint (`past_days` plus `forecast_days=2`, which covers now+47 h), so the features in training and serving are identical.
+
+**Derived features:**
+- NWP wind u/v
+- the forecast change from now (`nwp24_<x>_change` for temperature, humidity, wind speed, pressure and cloud)
+- forecast rain summed over the next 24 hours
+
+There are 104 features in total. `nwp24_wind_dir_deg` is excluded as a raw angle.
+
+**Storage:** the schema changed, so the feature groups moved to **v2**: `raw_observations` v2 and `weather_aqi_features` v2. v1 is left untouched. The v2 backfill is 17,761 rows with **no NWP gaps**, plus the live rows.
+
+**Results** (champion/challenger against v1 on the same validation rows; v2 registered):
+
+| Metric | v1 skill vs persistence | v2 skill | v2 RMSE | Deployed |
+|---|---|---|---|---|
+| Humidity | +9% | **+52%** | 5.0 % | RF |
+| Wind direction | +8% | **+51%** | 16.8° | RF |
+| Temperature | +3% | **+44%** | 0.54 °C | RF |
+| Wind speed | +14% | **+44%** | 0.47 m/s | RF |
+| AQI | +2% | **+10%** | 13.8 | RF (all data) |
+| Precipitation | +24% | +30% | 0.051 mm/h | RF |
+| UV | +19% | +21% | 0.41 | RF |
+| Rain probability | +13% | kept v1 Ridge | 6.74 | Ridge (v1) |
+
+**What changed and why:**
+- SHAP now ranks the NWP forecast first for temperature, humidity, wind speed, wind direction and precipitation.
+- AQI improves through the forecast wind, rain and pressure, its dispersion drivers. With these, the full-history RF beats the post-2025 variant, because the weather explains part of the regime.
+- **The LSTM gains the most of any family** (wind direction −2% → +44%, humidity −3% → +39%), but it is still behind RF.
+- **SARIMAX is unchanged.** It is univariate and doesn't use these features.
+
+**Caveat for the report:** our targets are themselves Open-Meteo or OpenWeather model data, not station observations. Part of the NWP gain comes from forecasting a model analysis with the same model family. Against real station measurements the skill would be lower.

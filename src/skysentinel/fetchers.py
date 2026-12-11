@@ -208,5 +208,36 @@ def fetch_openmeteo_air(start: date | None = None, end: date | None = None, past
     return _om_frame(j, {"us_aqi": "omaq_aqi", "pm2_5": "omaq_pm2_5", "pm10": "omaq_pm10"})
 
 
+# --------------------------------------------------------------------------- Open-Meteo NWP (D14)
+NWP_VARS = {
+    "temperature_2m": "temperature_c", "relative_humidity_2m": "humidity_pct", "precipitation": "precip_mm",
+    "wind_speed_10m": "wind_speed_ms", "wind_direction_10m": "wind_dir_deg", "surface_pressure": "pressure_hpa",
+    "cloud_cover": "cloud_pct", "shortwave_radiation": "shortwave_wm2",
+}
+NWP_LEAD_H = 24
+
+
+def fetch_openmeteo_nwp(start: date | None = None, end: date | None = None, past_days=3, forecast_days=2):
+    """Day-ahead numerical weather forecasts, re-indexed to the ORIGIN hour they serve.
+
+    The Previous Runs API's `<var>_previous_day1` at valid hour T comes from the model run issued
+    one day earlier (lead 24-47 h), so it was published at or before T-24 h. We shift it back by
+    24 h: column `nwp24_<metric>` at origin t = forecast for t+24 that was available at t.
+    The same endpoint serves history (start/end) and live (past/forecast days), so training and
+    serving use identical data.
+    """
+    params = {"latitude": settings.lat, "longitude": settings.lon, "wind_speed_unit": "ms", "timezone": "UTC",
+              "hourly": ",".join(f"{v}_previous_day1" for v in NWP_VARS)}
+    if start:
+        params |= {"start_date": start.isoformat(), "end_date": end.isoformat()}
+    else:
+        params |= {"past_days": past_days, "forecast_days": forecast_days}
+    j = _get("https://previous-runs-api.open-meteo.com/v1/forecast", params)
+    df = _om_frame(j, {f"{v}_previous_day1": f"nwp24_{m}" for v, m in NWP_VARS.items()})
+    df.index = df.index - pd.Timedelta(hours=NWP_LEAD_H)  # valid time -> origin time
+    df.index.name = "timestamp"
+    return df
+
+
 def now_utc_hour():
     return pd.Timestamp(datetime.now(timezone.utc)).floor("h")

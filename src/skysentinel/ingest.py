@@ -44,6 +44,7 @@ def collect_live(hours: int = 72, now: pd.Timestamp | None = None):
         _safe("openweather_air", ow_air, status),
         _safe("openweather_current", f.fetch_openweather_current, status),
         _safe("aqicn", f.fetch_aqicn, status),
+        _safe("openmeteo_nwp", lambda: f.fetch_openmeteo_nwp(past_days=past_days, forecast_days=2), status),
     ]
     frames = [d[~d.index.duplicated(keep="last")] for d in frames if d is not None and len(d)]
     grid = hourly_index(start, now)
@@ -61,7 +62,7 @@ def collect_history(start: pd.Timestamp, end: pd.Timestamp, chunk_days: int = 90
     """
     start, end = pd.Timestamp(start).floor("h"), pd.Timestamp(end).floor("h")
     status: dict[str, str] = {}
-    parts = {"openmeteo_weather": [], "openmeteo_air": [], "openweather_air": []}
+    parts = {"openmeteo_weather": [], "openmeteo_air": [], "openweather_air": [], "openmeteo_nwp": []}
     c0 = start
     while c0 <= end:
         c1 = min(c0 + timedelta(days=chunk_days) - timedelta(hours=1), end)
@@ -71,6 +72,8 @@ def collect_history(start: pd.Timestamp, end: pd.Timestamp, chunk_days: int = 90
             ("openmeteo_weather", lambda: f.fetch_openmeteo_weather(start=d0, end=d1)),
             ("openmeteo_air", lambda: f.fetch_openmeteo_air(start=d0, end=d1)),
             ("openweather_air", lambda: f.fetch_openweather_air_history(c0.to_pydatetime(), c1.to_pydatetime())),
+            # valid times one day past the chunk, so its last origins get their t+24 forecast
+            ("openmeteo_nwp", lambda: f.fetch_openmeteo_nwp(start=d0, end=d1 + timedelta(days=1))),
         ]:
             df = _safe(f"{name} {tag}", fn, status)
             if df is not None and len(df):

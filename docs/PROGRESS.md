@@ -2,7 +2,7 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 6. Agentic layer.** Steps 1–5 are done; `skysentinel_forecaster` v1 is in the Hopsworks Model Registry. Optional improvement first: NWP forecast features (D13).
+**Current step: 6. Agentic layer.** Steps 1–5 are done, plus NWP features (D14): feature groups v2, `skysentinel_forecaster` **v2** in the registry.
 
 ## Steps
 
@@ -36,6 +36,7 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Ridge, Random Forest (plus AQI "recent" variants), SARIMAX (exact vectorised 24-step forecasts) and a multi-output LSTM (PyTorch)
 - [x] RMSE, MAE and R² per metric and model; circular error for wind direction; rain-event precision/recall; skill vs persistence (`app/assets/training/`)
 - [x] Model Registry with champion/challenger per target on leak-free rows: `skysentinel_forecaster` v1 registered and verified (download + forecast)
+- [x] NWP day-ahead features (D14): feature groups v2 re-backfilled; v2 model replaced v1 on 7 of 8 targets (humidity +52%, wind direction +51%, temperature +44%, wind speed +44%, AQI +10% skill vs persistence)
 - [x] SHAP for every target (`app/assets/shap/`); `scripts/train.py` with `--from-cache`, `--no-registry`, `--fast` and `--reason`; 28 unit tests pass
 ### 6. Agentic layer (LangGraph)
 - [ ] Shared state and the Forecast Ledger
@@ -70,3 +71,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11 (Step 3):** Backfilled 2 years into Hopsworks (17,737 new rows; jobs took about 4 minutes). OpenWeather air is missing whole days (4.2% of hours), which are filled from Open-Meteo with a local offset. Found that AQI is strongly seasonal (winter about 240, Sep about 50) and that Karachi rain is rare. Fixed reading data back from Hopsworks (time zone `Etc/UTC`).
 - **2026-12-11 (Step 4):** Built the EDA module and an executed notebook. Key finding: an OpenWeather AQI regime shift (winter 2024–25 mean 228 vs 2025–26 mean 125). Persistence baselines computed. Fixed wind-direction plots (seam at E) and a file-encoding mistake. 18 tests pass. Note: C: is down to about 0.5 GB free.
 - **2026-12-11 (Step 5):** Built and ran the training pipeline (about 8 minutes). The deployed models beat persistence on all 8 targets, but only by 2–24%. SARIMAX and the LSTM underperform persistence on most targets, and rain events are not predictable from current features. These are honest findings for the report. Model v1 registered. Proposed next improvement: NWP forecast features (D13). C: is critically low; the Codex app's runtime cache on C: keeps growing.
+- **2026-12-11 (NWP):** Added day-ahead forecasts from Open-Meteo's Previous Runs API, aligned to origin with no leakage. Moved to feature groups v2 and re-backfilled. Retrained: v2 registered after replacing v1 on 7 of 8 targets. Champion/challenger was exercised for real for the first time (rain probability kept v1). Live forecast from v2 verified.

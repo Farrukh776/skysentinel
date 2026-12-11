@@ -34,6 +34,13 @@ def test_openmeteo_air():
     _check(df, ["omaq_aqi", "omaq_pm2_5"])
 
 
+def test_openmeteo_nwp_live_covers_now():
+    df = f.fetch_openmeteo_nwp(past_days=1, forecast_days=2)
+    _check(df, ["nwp24_temperature_c", "nwp24_wind_dir_deg", "nwp24_shortwave_wm2"])
+    now = f.now_utc_hour()
+    assert df.loc[:now, "nwp24_temperature_c"].notna().iloc[-1]  # forecast for now+24 exists now
+
+
 @pytest.mark.skipif(not settings.openweather_key, reason="no OpenWeather key")
 def test_openweather_current_and_air():
     _check(f.fetch_openweather_current(), ["ow_temperature_c", "ow_wind_dir_deg"])
