@@ -2,7 +2,13 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 7. CI/CD (GitHub Actions).** Steps 1–6 are done. Model: `skysentinel_forecaster` v5 (served refits, holdout scores in D15).
+**Current step: 7. CI/CD (GitHub Actions).** Steps 1–6 are done and pushed. Model: `skysentinel_forecaster` v5 (served refits, holdout scores in D15).
+
+**Next session, start here:**
+- Step 7: workflows `hourly.yml` (`run_agents.py --mode hourly --ingest`), `daily.yml` (`train.py` then `run_agents.py --mode daily`) and `train.yml` (`workflow_dispatch` with a `reason` input, which the Drift Agent calls). Add repository secrets (Hopsworks, OpenWeather, AQICN, Groq) and a `GH_DISPATCH_TOKEN` with Actions write access.
+- Open item: the EDA figures and notebook still come from the v1 data. Refresh them (`eda.load(refresh=True)`, `run_all`, re-run the notebook) before Step 8.
+- Expect the first CI runs to request a retrain: real data drift on 8 features (humid, warm week; low AQI vs the 2024-25 winter).
+- C: is nearly full. Keep `TMP`, `TEMP`, `MPLCONFIGDIR` and `NUMBA_CACHE_DIR` pointed at `D:\ds\.tmp`.
 
 ## Steps
 
@@ -45,8 +51,9 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Weather Report Agent: 120–180-word news report from facts only; daily and after new alerts; LLM output validated, template fallback
 - [x] Drift Agent: PSI/KS against a seasonally matched training reference, plus model drift (ledger vs actuals ÷ test RMSE); retrain via GitHub `workflow_dispatch` with a 24 h cooldown (D17)
 - [x] Logs in Hopsworks: `forecast_ledger`, `alerts_log`, `weather_reports`, `agent_calls`, `agent_failures`, `drift_log`; LLM chain gpt-oss-120b → 20b → template
-- [x] `scripts/run_agents.py` (`--mode`, `--ingest`, `--hindcast-days`, `--local`); 10 agent tests (outage fallback, dedup, report trigger, retrain cooldown)
+- [x] `scripts/run_agents.py` (`--mode`, `--ingest`, `--hindcast-days`, `--local`); 11 agent tests (outage fallback, dedup, report trigger, retrain cooldown, drift floor); 43 unit tests pass
 - [x] First real run: Groq report written, 0 errors. Real data drift found (this week is humid and warm vs December norms; AQI is half of the 2024-25-dominated reference)
+- [x] Real hourly run verified: about 24 s, 0 errors; model drift measured on 168 matched forecasts per metric; an absolute error floor stops harmless retrain requests (D17)
 
 ### Fixes before Step 6 (honest self-review, D15)
 - [x] Fusion offset and imputation made strictly past-only, with a test that rebuilds features without the future
