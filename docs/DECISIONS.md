@@ -28,7 +28,7 @@ Rain probability can't be observed directly. Our options are:
 - train a classifier on `precip_mm > 0.1` 24 hours ahead and report its probability, or
 - use Open-Meteo's `precipitation_probability` as a feature or benchmark.
 
-**To decide in Step 5.**
+**To decide in Step 5.** The EDA (D12) shows 93% of hours are dry and persistence R² is negative, so a rain/no-rain classifier plus an amount regressor is the likely choice.
 
 ## D7: Fusion rule is source priority plus keeping both, with offset-corrected fallback (2026-12-11)
 `features.FUSION` lists each metric's sources in priority order. The **primary source must exist both live and in history**, so that training and serving features come from the same source.
@@ -118,3 +118,39 @@ Both models answered a test call in about 1 second. They are reasoning models, s
 The package is `skysentinel`. The name puts the agent layer front and centre: hazard alerts and drift monitoring "standing guard" over Karachi's sky.
 
 Tagline: *"24-hour weather & air-quality forecasts for Karachi, guarded by AI agents."*
+
+## D12: EDA findings that shape modelling (2026-12-11)
+The full analysis is in `notebooks/01_eda.ipynb`. Figures are in `app/assets/eda/` and the numbers in `eda_summary.json`.
+
+**Regime shift in the AQI source.** OpenWeather-derived AQI averaged **228 in winter 2024–25, with 228 hours at the 500 cap**, against **125 and 3 hours in winter 2025–26**. The weather was similar in both winters, so this most likely reflects a change in OpenWeather's underlying pollution model.
+- Step 5 validates on the most recent months.
+- It tries down-weighting or excluding winter 2024–25 for AQI.
+- The Drift Agent should watch for shifts like this one.
+
+**The 24-hour persistence baseline (value 24 h ago) is the bar to beat:**
+
+| Metric | R² | RMSE |
+|---|---|---|
+| Temperature | 0.94 | 1.1 °C |
+| UV | 0.96 | |
+| Humidity | 0.69 | |
+| Wind speed | 0.38 | |
+| AQI | 0.35 | 61 |
+| Precipitation | −0.87 | |
+| Rain probability | −0.01 | |
+| Wind direction | circular MAE 27° | |
+
+**Target handling:**
+- **AQI:** right-skewed (median 82, mean 106) with a 500 cap. Try log1p and clip predictions to 0–500.
+- **Precipitation:** zero in 93% of hours, and 24 h autocorrelation is 0.06. Treat it as a rare event (D4).
+- **Wind direction:** predict u/v and evaluate with circular error.
+
+**Main drivers:**
+- Every target is dominated by the **daily and seasonal cycles**.
+- AQI is driven by PM2.5 (Spearman 0.99), westerly wind u (−0.53), humidity (−0.51) and pressure (+0.48): winter stagnation versus the monsoon sea breeze.
+- Wind reverses between NE in winter and SW/W in summer.
+
+**Plotting conventions:**
+- One validated palette: blue, orange and aqua.
+- Wind direction plotted with its seam at East, because Karachi's wind almost never comes from there.
+- No IQR band on zero-dominated metrics.

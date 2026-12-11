@@ -7,3 +7,10 @@ pytest>=8.0
 
 # Step 2: feature store and model registry
 hopsworks[python]>=4.2
+
+# Step 4: EDA (statsmodels is also used by SARIMAX in Step 5)
+matplotlib>=3.8
+statsmodels>=0.14
+nbformat>=5.9
+nbconvert>=7.0
+ipykernel>=6.0

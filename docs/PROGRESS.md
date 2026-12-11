@@ -2,7 +2,7 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 4. EDA.** Steps 1–3 are done; Hopsworks holds 17,761 hourly rows (2024-12-01 → 2026-12-11).
+**Current step: 5. Training pipeline.** Steps 1–4 are done. Read D12 before modelling (regime shift, persistence baseline, target handling).
 
 ## Steps
 
@@ -26,9 +26,9 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Targets come from `features.add_targets` (shift 24 hours ahead). The newest 24 rows have no target and are used for inference only.
 - [x] Verified in Hopsworks: 17,761 rows in both groups, unique keys and no missing hours. 17,737 usable training rows per metric (17,645 for `rain_prob`). Stored data matches the local build, except for 1 live hour.
 - [x] `feature_store.read_features` and `read_raw` normalise Hopsworks' `Etc/UTC` microsecond timestamps; 17 unit tests pass
-### 4. EDA
-- [ ] Notebook: distributions, seasonality, correlations, missing data and autocorrelation for each metric
-- [ ] Figures exported for the dashboard
+### 4. EDA ✅ (2026-12-11)
+- [x] `notebooks/01_eda.ipynb` (executed, no errors): overview, missing data, distributions, seasonality, daily cycle, AQI sources and regime shift, correlations, autocorrelation, wind regimes, persistence baseline, implications for modelling
+- [x] 8 figures and `eda_summary.json` in `app/assets/eda/`, built by `skysentinel.eda` (smoke-tested)
 
 ### 5. Training pipeline
 - [ ] Time-based train/validation split
@@ -69,3 +69,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11:** Pip cache cleared (C: was full). OpenWeather, AQICN and Hopsworks keys added to `.env`. All 5 live tests pass. Installed `hopsworks[python]` 5.2.5, and login works in about 19 s (server eu-west). Every key is now in place.
 - **2026-12-11 (Step 2):** Built `features.py`, `ingest.py`, `feature_store.py` and `scripts/feature_pipeline.py`. Found that the AQICN geo feed returns a station in India, and fixed it. Found that the AQI sources disagree (OpenWeather about 60, Open-Meteo about 80, AQICN station 149), so priority fusion is used instead of averaging. Hopsworks 5's DELTA format doesn't work from Windows, so we use HUDI. Written to Hopsworks and verified by reading back.
 - **2026-12-11 (Step 3):** Backfilled 2 years into Hopsworks (17,737 new rows; jobs took about 4 minutes). OpenWeather air is missing whole days (4.2% of hours), which are filled from Open-Meteo with a local offset. Found that AQI is strongly seasonal (winter about 240, Sep about 50) and that Karachi rain is rare. Fixed reading data back from Hopsworks (time zone `Etc/UTC`).
+- **2026-12-11 (Step 4):** Built the EDA module and an executed notebook. Key finding: an OpenWeather AQI regime shift (winter 2024–25 mean 228 vs 2025–26 mean 125). Persistence baselines computed. Fixed wind-direction plots (seam at E) and a file-encoding mistake. 18 tests pass. Note: C: is down to about 0.5 GB free.
