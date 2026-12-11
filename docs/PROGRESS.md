@@ -2,7 +2,7 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 5. Training pipeline.** Steps 1–4 are done. Read D12 before modelling (regime shift, persistence baseline, target handling).
+**Current step: 6. Agentic layer.** Steps 1–5 are done; `skysentinel_forecaster` v1 is in the Hopsworks Model Registry. Optional improvement first: NWP forecast features (D13).
 
 ## Steps
 
@@ -30,14 +30,13 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] `notebooks/01_eda.ipynb` (executed, no errors): overview, missing data, distributions, seasonality, daily cycle, AQI sources and regime shift, correlations, autocorrelation, wind regimes, persistence baseline, implications for modelling
 - [x] 8 figures and `eda_summary.json` in `app/assets/eda/`, built by `skysentinel.eda` (smoke-tested)
 
-### 5. Training pipeline
-- [ ] Time-based train/validation split
-- [ ] Baseline: the value from 24 hours ago
-- [ ] SARIMAX, Ridge/Random Forest and LSTM models
-- [ ] RMSE, MAE and R² for each metric and model
-- [ ] Model Registry, replacing the current model only if the new one is better
-- [ ] SHAP explanations
-
+### 5. Training pipeline ✅ (2026-12-11)
+- [x] Time-based split: last 150 days are validation, with a 24 h purge gap (D13)
+- [x] Persistence baseline (value 24 h ago) scored for every target
+- [x] Ridge, Random Forest (plus AQI "recent" variants), SARIMAX (exact vectorised 24-step forecasts) and a multi-output LSTM (PyTorch)
+- [x] RMSE, MAE and R² per metric and model; circular error for wind direction; rain-event precision/recall; skill vs persistence (`app/assets/training/`)
+- [x] Model Registry with champion/challenger per target on leak-free rows: `skysentinel_forecaster` v1 registered and verified (download + forecast)
+- [x] SHAP for every target (`app/assets/shap/`); `scripts/train.py` with `--from-cache`, `--no-registry`, `--fast` and `--reason`; 28 unit tests pass
 ### 6. Agentic layer (LangGraph)
 - [ ] Shared state and the Forecast Ledger
 - [ ] Forecast Agent
@@ -70,3 +69,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11 (Step 2):** Built `features.py`, `ingest.py`, `feature_store.py` and `scripts/feature_pipeline.py`. Found that the AQICN geo feed returns a station in India, and fixed it. Found that the AQI sources disagree (OpenWeather about 60, Open-Meteo about 80, AQICN station 149), so priority fusion is used instead of averaging. Hopsworks 5's DELTA format doesn't work from Windows, so we use HUDI. Written to Hopsworks and verified by reading back.
 - **2026-12-11 (Step 3):** Backfilled 2 years into Hopsworks (17,737 new rows; jobs took about 4 minutes). OpenWeather air is missing whole days (4.2% of hours), which are filled from Open-Meteo with a local offset. Found that AQI is strongly seasonal (winter about 240, Sep about 50) and that Karachi rain is rare. Fixed reading data back from Hopsworks (time zone `Etc/UTC`).
 - **2026-12-11 (Step 4):** Built the EDA module and an executed notebook. Key finding: an OpenWeather AQI regime shift (winter 2024–25 mean 228 vs 2025–26 mean 125). Persistence baselines computed. Fixed wind-direction plots (seam at E) and a file-encoding mistake. 18 tests pass. Note: C: is down to about 0.5 GB free.
+- **2026-12-11 (Step 5):** Built and ran the training pipeline (about 8 minutes). The deployed models beat persistence on all 8 targets, but only by 2–24%. SARIMAX and the LSTM underperform persistence on most targets, and rain events are not predictable from current features. These are honest findings for the report. Model v1 registered. Proposed next improvement: NWP forecast features (D13). C: is critically low; the Codex app's runtime cache on C: keeps growing.

@@ -28,7 +28,7 @@ Rain probability can't be observed directly. Our options are:
 - train a classifier on `precip_mm > 0.1` 24 hours ahead and report its probability, or
 - use Open-Meteo's `precipitation_probability` as a feature or benchmark.
 
-**To decide in Step 5.** The EDA (D12) shows 93% of hours are dry and persistence R² is negative, so a rain/no-rain classifier plus an amount regressor is the likely choice.
+**Decided in Step 5 (D13):** `rain_prob` is regressed directly. It is Open-Meteo's own probability for the target hour, so it is observable in our data. `precip_mm` is regressed on log1p, and rain-event precision and recall (> 0.1 mm/h) are reported alongside RMSE. A separate classifier wasn't added: with only 62 rainy validation hours, no model showed rain-event skill (see D13).
 
 ## D7: Fusion rule is source priority plus keeping both, with offset-corrected fallback (2026-12-11)
 `features.FUSION` lists each metric's sources in priority order. The **primary source must exist both live and in history**, so that training and serving features come from the same source.
@@ -154,3 +154,64 @@ The full analysis is in `notebooks/01_eda.ipynb`. Figures are in `app/assets/eda
 - One validated palette: blue, orange and aqua.
 - Wind direction plotted with its seam at East, because Karachi's wind almost never comes from there.
 - No IQR band on zero-dominated metrics.
+
+## D13: Training pipeline and model selection (2026-12-11)
+Code is in `src/skysentinel/models.py` and `training.py`; the entry point is `scripts/train.py`.
+
+**Split:** time-based on origin time.
+- The **last 150 days that have targets are validation**: 2026-07-13 → 2026-12-10, 3,600 rows.
+- 24 hours are purged before validation, so no training target falls inside it.
+- Training is 2024-12-01 → 2026-07-12: 14,113 rows.
+
+**Candidates for each target:**
+- **Persistence:** the value 24 hours before the target time, as the brief requires.
+- **Ridge:** standardised features, alpha chosen by time-series CV.
+- **Random Forest:** 150 trees, depth 14.
+- **SARIMAX(1,0,1)(1,0,1,24):** constant plus day-of-year Fourier exog, fitted on the last 60 days.
+- **One multi-output LSTM:** 48-hour window, 20 inputs, early stopping (17 epochs, about 70 s on CPU).
+- **AQI only:** Ridge and RF also trained from 2025-04-01, after the 2024–25 regime (D12).
+
+**Target handling:**
+- AQI and precipitation are modelled in log1p.
+- Predictions are clipped to physical ranges.
+- Wind direction comes from the predicted (u, v) vector and is scored with circular error.
+
+**SARIMAX forecasts are exact and vectorised:** `a(t+24|t) = T^24·a(t|t)` from the filtered state, plus the known exog term. This gives a true 24-step forecast at every origin in one Kalman pass instead of 3,600 refits. A unit test checks it against `statsmodels.get_forecast`.
+
+**Selection:** lowest validation RMSE per target, on rows where every candidate has a prediction.
+
+**Champion/challenger (the registry rule):**
+- The registered champion is re-scored on the **same** validation rows, restricted to origins more than 24 hours after its own training data, so it is never scored on data it saw.
+- Each target keeps whichever model is better.
+- A new registry version is created only if at least one target improved.
+
+**Trade-off:** we don't refit on train+validation before deploying. Every deployed model then has an honest held-out score, and the champion check stays leak-free. Daily retraining moves the window forward anyway.
+
+**Results** (v1, 2026-12-11; skill = 1 − RMSE / persistence RMSE on validation):
+
+| Metric | Deployed | RMSE | R² | Skill vs persistence |
+|---|---|---|---|---|
+| AQI | RF, trained from 2025-04 | 15.3 | 0.82 | +2% |
+| Temperature | RF | 0.96 °C | 0.90 | +3% |
+| Precipitation | RF | 0.056 mm/h | 0.03 | +24% |
+| Rain probability | Ridge | 6.8 pp | 0.05 | +13% |
+| Humidity | RF | 9.8 % | 0.75 | +9% |
+| UV index | RF | 0.41 | 0.97 | +19% |
+| Wind speed | RF | 0.72 m/s | 0.59 | +14% |
+| Wind direction | Ridge | 31.7° circular RMSE | | +8% |
+
+**Honest findings:**
+- **Every deployed model beats persistence, but only modestly.** The engineered features carry little information about the weather 24 hours ahead beyond the daily cycle.
+- **Training AQI only on post-regime data beats training on all of it** (15.3 vs 15.5), which supports D12.
+- **SARIMAX is worse than persistence for AQI (−85%), wind speed (−70%) and temperature (−23%).** It is univariate, fitted on 60 days of June, and reverts towards that level. It is competitive only for rain and UV.
+- **The LSTM is worse than persistence on 6 of 8 targets.** With about 14k hourly samples and a compact input set, it underfits the strong engineered lags that the tree models use directly.
+- **Rain events are not predictable from these inputs.** Only 62 rainy validation hours; every model has precision and recall of about 0.06–0.13. The RMSE "win" for precipitation mostly comes from predicting near-zero.
+- **Validation covers Jul–Dec** (monsoon to early winter), not peak winter AQI. The scores may be optimistic for January smog.
+
+**SHAP** explains each target's scikit-learn model: the deployed one if it is scikit-learn, otherwise its RF. It runs on 400 validation hours, producing `app/assets/shap/`.
+- **AQI** is driven by current PM2.5, the current AQI, the 6-hour PM2.5 mean, NO₂, SO₂ and 24-hour wind-v/pressure means.
+- **Temperature** is driven by the current temperature, its 24-hour lag and the season.
+
+**Registry:** `skysentinel_forecaster` v1 holds 31 metrics; the bundle is `forecaster.joblib` with every component. It was verified by downloading it from the registry and producing a forecast.
+
+**Next improvement (not done):** add numerical-weather-prediction features, i.e. the forecast for t+24 that was issued at time t (Open-Meteo's Previous Runs API). Professional 24-hour forecasts rely on these, and they would likely give far more skill than persistence-based features, especially for temperature, wind and rain.

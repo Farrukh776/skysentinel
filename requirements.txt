@@ -1,3 +1,6 @@
+# CPU-only PyTorch wheels (no 2 GB CUDA download in CI)
+--extra-index-url https://download.pytorch.org/whl/cpu
+
 # Step 1: data collection
 requests>=2.31
 pandas>=2.1
@@ -14,3 +17,9 @@ statsmodels>=0.14
 nbformat>=5.9
 nbconvert>=7.0
 ipykernel>=6.0
+
+# Step 5: training (scikit-learn, LSTM, SHAP)
+scikit-learn>=1.4
+torch>=2.2
+shap>=0.45
+joblib>=1.3
