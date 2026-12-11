@@ -1,0 +1,95 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from skysentinel import features as F
+from skysentinel.feature_store import to_store_frame
+
+
+def _raw(hours=72, **cols):
+    idx = F.hourly_index("2026-01-01 00:00", pd.Timestamp("2026-01-01") + pd.Timedelta(hours=hours - 1))
+    df = pd.DataFrame(index=idx)
+    for k, v in cols.items():
+        df[k] = v if np.ndim(v) else float(v)
+    return df
+
+
+def test_priority_and_offset_corrected_fallback():
+    n = 48
+    owa = pd.Series(50.0, index=range(n))
+    owa[40:] = np.nan  # primary missing at the end
+    raw = _raw(n, owa_aqi=owa.values, omaq_aqi=80.0)  # secondary reads 30 higher
+    out = F.fuse(raw)
+    assert (out["aqi"].iloc[:40] == 50).all()             # primary used when present
+    assert (out["aqi"].iloc[40:] == 50).all()             # fallback shifted by -30 median offset
+    assert (out["n_fallback"].iloc[40:] >= 1).all()
+    assert (out["omaq_aqi"] == 80).all()                  # secondary kept as its own feature
+
+
+def test_no_offset_with_too_little_overlap():
+    v = np.full(10, np.nan)
+    v[0] = 50
+    out = F.fuse(_raw(10, owa_aqi=v, omaq_aqi=80.0))
+    assert out["aqi"].iloc[5] == 80
+
+
+def test_missing_sources_keep_schema():
+    out = F.build_features(_raw(72, om_temperature_c=20.0))
+    assert list(out.columns) == F.feature_columns()
+    assert out["aqi"].isna().all()
+
+
+def test_short_gaps_filled_long_gaps_kept():
+    t = np.arange(72, dtype=float)
+    t[10:12] = np.nan   # 2h gap -> interpolated
+    t[30:36] = np.nan   # 6h gap -> stays NaN
+    t[-2:] = np.nan     # 2h trailing gap -> forward-filled
+    out = F.impute(F.fuse(_raw(72, om_temperature_c=t)))
+    s = out["temperature_c"]
+    assert s.iloc[10] == pytest.approx(10) and s.iloc[11] == pytest.approx(11)
+    assert s.iloc[30:36].isna().all()
+    assert s.iloc[-1] == 69
+    assert out["n_imputed"].iloc[10] >= 1
+
+
+def test_step_vars_forward_filled_not_interpolated():
+    p = np.zeros(24)
+    p[5] = 4.0
+    p[6] = np.nan
+    p[7] = 0.0
+    out = F.impute(F.fuse(_raw(24, om_precip_mm=p)))
+    assert out["precip_mm"].iloc[6] == 4.0
+
+
+def test_clipping():
+    out = F.impute(F.fuse(_raw(24, om_humidity_pct=120.0, om_uv_index=-1.0)))
+    assert out["humidity_pct"].max() == 100 and out["uv_index"].min() == 0
+
+
+def test_time_features_use_local_time():
+    out = F.add_time_features(F.fuse(_raw(24)))
+    first = out.iloc[0]  # 00:00 UTC = 05:00 in Karachi (UTC+5)
+    assert first["hour"] == 5
+    assert first["hour_sin"] == pytest.approx(np.sin(2 * np.pi * 5 / 24))
+
+
+def test_lag_and_rolls():
+    out = F.build_features(_raw(72, om_temperature_c=np.arange(72, dtype=float)))
+    assert out["temperature_c_lag24"].iloc[30] == 6
+    assert out["temperature_c_diff1"].iloc[30] == 1
+    assert out["temperature_c_roll6"].iloc[30] == pytest.approx(np.mean(range(25, 31)))
+    assert np.isnan(out["temperature_c_lag24"].iloc[23])
+
+
+def test_wind_components():
+    out = F.build_features(_raw(24, om_wind_speed_ms=2.0, om_wind_dir_deg=90.0))  # wind from east
+    assert out["wind_u"].iloc[0] == pytest.approx(-2.0)
+    assert out["wind_v"].iloc[0] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_store_frame_schema():
+    feats = F.build_features(_raw(48, om_temperature_c=20.0))
+    df = to_store_frame(feats, F.feature_columns())
+    assert df.columns[:2].tolist() == ["ts_unix", "timestamp"]
+    assert df["ts_unix"].iloc[0] == int(pd.Timestamp("2026-01-01", tz="UTC").timestamp())
+    assert df["hour"].dtype == "int64" and df["aqi"].dtype == "float64"

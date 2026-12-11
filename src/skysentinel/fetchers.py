@@ -10,6 +10,7 @@ Sources (all free):
 Column prefixes (ow_, owa_, aqicn_, om_, omaq_) keep sources separate until fusion.
 """
 import logging
+import math
 import time
 from datetime import date, datetime, timezone
 
@@ -99,26 +100,70 @@ def fetch_openweather_air_history(start: datetime, end: datetime):
 
 
 # --------------------------------------------------------------------------- AQICN
+AQICN_MAX_KM = 50       # reject stations farther than this from the city centre
+AQICN_MAX_AGE_H = 6     # reject readings older than this
+
+
+def _km(lat1, lon1, lat2, lon2):
+    p = math.pi / 180
+    a = (math.sin((lat2 - lat1) * p / 2) ** 2
+         + math.cos(lat1 * p) * math.cos(lat2 * p) * math.sin((lon2 - lon1) * p / 2) ** 2)
+    return 12742 * math.asin(math.sqrt(a))
+
+
+def _aqicn_candidates():
+    """Stations inside a box around the city, nearest first, with a numeric AQI."""
+    d = 0.4  # degrees (~45 km)
+    j = _get("https://api.waqi.info/v2/map/bounds",
+             {"latlng": f"{settings.lat - d},{settings.lon - d},{settings.lat + d},{settings.lon + d}",
+              "networks": "all", "token": settings.aqicn_token})
+    if j.get("status") != "ok":
+        raise FetchError(f"AQICN bounds error: {j.get('data')}")
+    out = []
+    for st in j.get("data", []):
+        try:
+            float(st["aqi"])
+        except (TypeError, ValueError):
+            continue  # '-' means offline
+        out.append((_km(settings.lat, settings.lon, st["lat"], st["lon"]), st["uid"]))
+    return [uid for _, uid in sorted(out)]
+
+
 def fetch_aqicn():
+    """Nearest fresh AQICN station within AQICN_MAX_KM of the city.
+
+    The plain geo feed (`feed/geo:lat;lon`) silently falls back to a far-away station
+    (it returned Ahmedabad, India, ~750 km away, on 2026-12-11), so we pick the station ourselves.
+    """
     if not settings.aqicn_token:
         raise FetchError("AQICN_TOKEN is not set")
-    j = _get(f"https://api.waqi.info/feed/geo:{settings.lat};{settings.lon}/",
-             {"token": settings.aqicn_token})
-    if j.get("status") != "ok":
-        raise FetchError(f"AQICN error: {j.get('data')}")
-    d = j["data"]
-    iaqi = d.get("iaqi", {})
-    aqi = d.get("aqi")
-    row = {
-        "aqicn_aqi": float(aqi) if isinstance(aqi, (int, float)) else None,  # '-' when offline
-        "aqicn_pm25_index": iaqi.get("pm25", {}).get("v"),
-        "aqicn_temperature_c": iaqi.get("t", {}).get("v"),
-        "aqicn_humidity_pct": iaqi.get("h", {}).get("v"),
-        "aqicn_wind_speed_ms": iaqi.get("w", {}).get("v"),
-        "aqicn_station": d.get("city", {}).get("name"),
-    }
-    ts = pd.Timestamp(d["time"]["iso"]).tz_convert("UTC").floor("h")
-    return pd.DataFrame([row], index=pd.DatetimeIndex([ts], name="timestamp"))
+    now = pd.Timestamp.now(tz="UTC")
+    for uid in _aqicn_candidates():
+        key = f"A{-uid}" if uid < 0 else f"@{uid}"
+        j = _get(f"https://api.waqi.info/feed/{key}/", {"token": settings.aqicn_token})
+        d = j.get("data")
+        if j.get("status") != "ok" or not isinstance(d, dict):
+            continue
+        aqi = d.get("aqi")
+        if not isinstance(aqi, (int, float)):
+            continue
+        geo = d.get("city", {}).get("geo") or [None, None]
+        if geo[0] is None or _km(settings.lat, settings.lon, *geo) > AQICN_MAX_KM:
+            continue
+        ts = pd.Timestamp(d["time"]["iso"]).tz_convert("UTC")
+        if now - ts > pd.Timedelta(hours=AQICN_MAX_AGE_H):
+            continue
+        iaqi = d.get("iaqi", {})
+        row = {
+            "aqicn_aqi": float(aqi),
+            "aqicn_pm25_index": iaqi.get("pm25", {}).get("v"),
+            "aqicn_pm10_index": iaqi.get("pm10", {}).get("v"),
+            "aqicn_temperature_c": iaqi.get("t", {}).get("v"),
+            "aqicn_humidity_pct": iaqi.get("h", {}).get("v"),
+            "aqicn_station": d.get("city", {}).get("name", "").strip(),
+        }
+        return pd.DataFrame([row], index=pd.DatetimeIndex([ts.floor("h")], name="timestamp"))
+    raise FetchError(f"no fresh AQICN station within {AQICN_MAX_KM} km of {settings.city}")
 
 
 # --------------------------------------------------------------------------- Open-Meteo

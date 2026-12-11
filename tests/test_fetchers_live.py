@@ -42,4 +42,7 @@ def test_openweather_current_and_air():
 
 @pytest.mark.skipif(not settings.aqicn_token, reason="no AQICN token")
 def test_aqicn():
-    _check(f.fetch_aqicn(), ["aqicn_aqi"])
+    df = f.fetch_aqicn()
+    _check(df, ["aqicn_aqi", "aqicn_station"])
+    # the station must be near the city, not the far fallback the geo feed returns
+    assert "karachi" in df["aqicn_station"].iloc[0].lower()

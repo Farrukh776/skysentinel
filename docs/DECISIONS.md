@@ -30,8 +30,55 @@ Rain probability can't be observed directly. Our options are:
 
 **To decide in Step 5.**
 
-## Open questions
-- **Fusion rule:** source priority (station > satellite/model) vs averaging. Decide in Step 2.
+## D7: Fusion rule is source priority plus keeping both, with offset-corrected fallback (2026-12-11)
+`features.FUSION` lists each metric's sources in priority order. The **primary source must exist both live and in history**, so that training and serving features come from the same source.
+
+| Metric | Primary | Fallback |
+|---|---|---|
+| AQI, PM2.5, PM10 | OpenWeather Air (converted to US AQI) | Open-Meteo AQ |
+| O₃, NO₂, SO₂, CO | OpenWeather Air | n/a |
+| Temperature, humidity, wind, precipitation, pressure, cloud | Open-Meteo | OpenWeather Current |
+| UV index, rain probability | Open-Meteo | n/a |
+
+How it works:
+- A fallback value fills a gap only when the primary is missing. For additive metrics (AQI, PM, temperature, humidity, pressure), the fallback is first shifted by the **median offset** to the primary over the window, if at least 12 overlapping hours exist.
+- The fallback is also **kept as a separate feature** (`omaq_aqi`), using the brief's "keep both" option.
+- `n_fallback` counts the fallback cells in each row.
+
+Why not averaging: on 2026-12-11 the last 72 hours of AQI read 61 ± 8 from OpenWeather and 86 ± 7 from Open-Meteo, with a correlation of −0.38. Averaging would mix two different scales.
+
+Why AQICN isn't a model feature or the target: its free API has **no history**, so a model can't learn from it. We store it in `raw_observations` as a ground-truth check for the dashboard. On 2026-12-11 the station read **149** while the model-based sources read 60–80. The report should discuss this, because satellite/model AQI likely **underestimates** Karachi's real street-level pollution.
+
+## D8: Imputation (2026-12-11)
+The steps, in order:
+1. **Reindex** to a full hourly UTC grid, so missing hours become explicit NaNs.
+2. **Fill from another source** (D7).
+3. **Fill time gaps of ≤ 3 hours only.** Smooth variables use time interpolation inside the series and forward-fill at the newest edge. Step-like variables (`precip_mm`, `rain_prob`, `wind_dir_deg`) use forward-fill only, because interpolation would invent rain.
+4. **Gaps longer than 3 hours stay NaN.** Those rows are dropped at training time, so the model never learns from long invented stretches.
+5. **Clip to physical ranges:** AQI 0–500, humidity and probability 0–100, non-negative rain, UV and wind.
+6. **Count imputed cells per row** in `n_imputed`, for data-quality monitoring.
+
+## D9: AQICN station selection (2026-12-11)
+The documented `feed/geo:lat;lon` endpoint **silently returned a station in Ahmedabad, India (~750 km away)** for Karachi's coordinates. Instead, we:
+- list the stations within ±0.4° of the city (`v2/map/bounds`),
+- take the nearest one with a numeric AQI that is within 50 km and less than 6 hours old,
+- raise an error otherwise, rather than storing a wrong city's value.
+
+The current station is University of Karachi (ISST), 15 km away.
+
+## D10: Hopsworks storage layout (2026-12-11)
+There are two feature groups, both keyed by `ts_unix` (UTC hour, in seconds) with event time `timestamp`:
+- `raw_observations` v1: every source column, for audit
+- `weather_aqi_features` v1: 88 features
+
+Inserts are **upserts**, so each hourly run rewrites the newest 24 hours and picks up late data. OpenWeather air history lags 1–2 hours. We tested this: two runs gave 24 unique rows, not 48.
+
+Settings:
+- **Offline only.** We don't need the online store.
+- **Hopsworks statistics are off.** The Drift Agent computes its own PSI and KS statistics, which keeps the hourly job light.
+- **`time_travel_format="HUDI"`.** The 5.x default, DELTA, writes directly to HDFS from the client, and the `hops-deltalake` package it needs only exists for Linux and macOS (plain `deltalake` fails with an HDFS RPC error). HUDI sends rows through Kafka plus a server-side job, so it works from Windows and from CI. An empty Delta group made by the first attempt was deleted.
+
+**Targets aren't stored separately.** Step 5 builds them by shifting the feature group 24 hours ahead, so all six metrics share one source of truth.
 
 ## D6: LLM models and fallback chain (2026-12-09)
 `llama-3.3-70b-versatile` has been retired on Groq, so we use:
