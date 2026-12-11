@@ -1,0 +1,9 @@
+# Step 1: data collection
+requests>=2.31
+pandas>=2.1
+numpy>=1.26
+python-dotenv>=1.0
+pytest>=8.0
+
+# Step 2: feature store and model registry
+hopsworks[python]>=4.2
