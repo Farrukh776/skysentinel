@@ -45,6 +45,26 @@ def to_store_frame(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     return out
 
 
+def from_store_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Inverse of to_store_frame: sorted `timestamp` index in tz 'UTC' (ns), no `ts_unix`.
+
+    Hopsworks returns `timestamp` as datetime64[us, Etc/UTC]; we normalise it so frames read
+    back compare equal to freshly built ones.
+    """
+    out = df.drop(columns=["ts_unix"], errors="ignore").copy()
+    ts = pd.to_datetime(out.pop("timestamp"), utc=True).dt.tz_convert("UTC").astype("datetime64[ns, UTC]")
+    out.index = pd.DatetimeIndex(ts, name="timestamp")
+    return out.sort_index()
+
+
+def read_features(fs) -> pd.DataFrame:
+    return from_store_frame(feature_group(fs).read())
+
+
+def read_raw(fs) -> pd.DataFrame:
+    return from_store_frame(raw_group(fs).read())
+
+
 def _group(fs, name_version, description):
     name, version = name_version
     return fs.get_or_create_feature_group(

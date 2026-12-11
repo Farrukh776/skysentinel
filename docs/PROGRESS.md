@@ -2,7 +2,7 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 3. Historical backfill.** Step 2 is done and tested; the hourly pipeline writes to Hopsworks.
+**Current step: 4. EDA.** Steps 1–3 are done; Hopsworks holds 17,761 hourly rows (2024-12-01 → 2026-12-11).
 
 ## Steps
 
@@ -20,11 +20,12 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] AQICN fixed: the geo feed returned Ahmedabad, India, so we now pick the nearest fresh station within 50 km (D9)
 - [x] Hopsworks: `raw_observations` v1 and `weather_aqi_features` v1, using HUDI upserts on `ts_unix` (D10)
 - [x] `scripts/feature_pipeline.py` (`--dry-run`, `--wait`) tested end to end: two real runs give 24 unique rows and 0 NaN; 13 unit tests and 5 live tests pass
-### 3. Historical backfill
-- [ ] Run the same pipeline over past dates (about 2 years of Open-Meteo and OpenWeather air history)
-- [ ] Targets made by shifting 24 hours ahead. The newest 24 hours have no target and are used for inference only.
-- [ ] Data is in Hopsworks, and row counts are verified
-
+### 3. Historical backfill ✅ (2026-12-11)
+- [x] `scripts/backfill.py` runs the same `build_features` code over 2024-12-01 → now in 90-day chunks, with 48 extra hours of context, a raw parquet cache and skipping of hours already stored (D11)
+- [x] Fusion offset changed to a local ±7-day median, because the bias between AQI sources is seasonal (D7)
+- [x] Targets come from `features.add_targets` (shift 24 hours ahead). The newest 24 rows have no target and are used for inference only.
+- [x] Verified in Hopsworks: 17,761 rows in both groups, unique keys and no missing hours. 17,737 usable training rows per metric (17,645 for `rain_prob`). Stored data matches the local build, except for 1 live hour.
+- [x] `feature_store.read_features` and `read_raw` normalise Hopsworks' `Etc/UTC` microsecond timestamps; 17 unit tests pass
 ### 4. EDA
 - [ ] Notebook: distributions, seasonality, correlations, missing data and autocorrelation for each metric
 - [ ] Figures exported for the dashboard
@@ -67,3 +68,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-09:** Project scaffold and fetchers built. 6 tests pass. Brief, CLAUDE.md, PROGRESS and DECISIONS written. Project named **SkySentinel** and the package renamed to `skysentinel`; tests still pass. Note: the C: drive is full, so pip needs `$env:TMP='D:\ds\.tmp'`. The Groq key is in `.env` and both models were tested (D6). The OpenWeather, AQICN and Hopsworks keys are still missing.
 - **2026-12-11:** Pip cache cleared (C: was full). OpenWeather, AQICN and Hopsworks keys added to `.env`. All 5 live tests pass. Installed `hopsworks[python]` 5.2.5, and login works in about 19 s (server eu-west). Every key is now in place.
 - **2026-12-11 (Step 2):** Built `features.py`, `ingest.py`, `feature_store.py` and `scripts/feature_pipeline.py`. Found that the AQICN geo feed returns a station in India, and fixed it. Found that the AQI sources disagree (OpenWeather about 60, Open-Meteo about 80, AQICN station 149), so priority fusion is used instead of averaging. Hopsworks 5's DELTA format doesn't work from Windows, so we use HUDI. Written to Hopsworks and verified by reading back.
+- **2026-12-11 (Step 3):** Backfilled 2 years into Hopsworks (17,737 new rows; jobs took about 4 minutes). OpenWeather air is missing whole days (4.2% of hours), which are filled from Open-Meteo with a local offset. Found that AQI is strongly seasonal (winter about 240, Sep about 50) and that Karachi rain is rare. Fixed reading data back from Hopsworks (time zone `Etc/UTC`).

@@ -41,7 +41,7 @@ Rain probability can't be observed directly. Our options are:
 | UV index, rain probability | Open-Meteo | n/a |
 
 How it works:
-- A fallback value fills a gap only when the primary is missing. For additive metrics (AQI, PM, temperature, humidity, pressure), the fallback is first shifted by the **median offset** to the primary over the window, if at least 12 overlapping hours exist.
+- A fallback value fills a gap only when the primary is missing. For additive metrics (AQI, PM, temperature, humidity, pressure), the fallback is first shifted by the **local median offset** to the primary: a centred ±7-day window, needing at least 12 overlapping hours, with the whole-window median as a backup. The offset is local because the bias is **seasonal**: OpenWeather's AQI averages about 240 in winter and about 50 in September, while Open-Meteo stays at 80–110. A single global offset would distort the filled days.
 - The fallback is also **kept as a separate feature** (`omaq_aqi`), using the brief's "keep both" option.
 - `n_fallback` counts the fallback cells in each row.
 
@@ -77,6 +77,32 @@ Settings:
 - **Offline only.** We don't need the online store.
 - **Hopsworks statistics are off.** The Drift Agent computes its own PSI and KS statistics, which keeps the hourly job light.
 - **`time_travel_format="HUDI"`.** The 5.x default, DELTA, writes directly to HDFS from the client, and the `hops-deltalake` package it needs only exists for Linux and macOS (plain `deltalake` fails with an HDFS RPC error). HUDI sends rows through Kafka plus a server-side job, so it works from Windows and from CI. An empty Delta group made by the first attempt was deleted.
+
+## D11: Historical backfill (2026-12-11)
+`scripts/backfill.py` runs the **same** `build_features` code as the hourly job over **2024-12-01 → now**: 17,761 hours, about 2 years, so both winters are included.
+
+**Sources** (OpenWeather Current and AQICN have no free history, so their columns stay NaN in history):
+- Open-Meteo historical-forecast (weather)
+- Open-Meteo AQ
+- OpenWeather Air history
+
+**Fetching:**
+- Chunks of 90 days, because a one-year Open-Meteo request takes about 80 s.
+- 48 extra hours before the start date, so the first rows have full lags and rolling windows.
+- The raw fetch is cached in `data/cache/history_raw.parquet` (git ignores it), so re-runs don't hit the APIs.
+
+**Hours already stored are skipped** unless `--overwrite` is given. Live rows hold OpenWeather-current and AQICN values that history can't provide.
+
+**Data quality (2026-12-11):**
+- 0 failed chunks.
+- OpenWeather air is missing whole days: 744 hours (4.2%) over 11 months. These were filled from Open-Meteo AQ with a local offset.
+- `rain_prob` is missing 68 hours in Dec 2024, which stay NaN.
+- Every other metric is 100% complete.
+- 17,737 usable training rows per metric. The newest 24 rows have no target.
+
+**Data insights for the report and EDA:**
+- AQI is strongly seasonal: monthly means of about 230–250 in Dec–Jan versus 45–60 in Aug–Sep.
+- Karachi is very dry. Mean precipitation is about 0 mm/h in most months, and rain probability is above 5% only in the monsoon (Jun–Sep), so **precipitation is a rare-event target**.
 
 **Targets aren't stored separately.** Step 5 builds them by shifting the feature group 24 hours ahead, so all six metrics share one source of truth.
 

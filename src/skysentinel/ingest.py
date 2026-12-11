@@ -50,3 +50,38 @@ def collect_live(hours: int = 72, now: pd.Timestamp | None = None):
     raw = pd.concat(frames, axis=1) if frames else pd.DataFrame(index=grid)
     raw = raw.reindex(grid)
     return normalise_raw(raw), status
+
+
+def collect_history(start: pd.Timestamp, end: pd.Timestamp, chunk_days: int = 90):
+    """Raw frame for [start, end] (UTC hours) from the sources that have history.
+
+    OpenWeather Current and AQICN have no free history: their columns stay NaN, which is
+    fine because they are fallback-only or raw-only (D7). Sources are fetched in chunks
+    (large Open-Meteo requests take ~80 s per year); a failed chunk is reported, not fatal.
+    """
+    start, end = pd.Timestamp(start).floor("h"), pd.Timestamp(end).floor("h")
+    status: dict[str, str] = {}
+    parts = {"openmeteo_weather": [], "openmeteo_air": [], "openweather_air": []}
+    c0 = start
+    while c0 <= end:
+        c1 = min(c0 + timedelta(days=chunk_days) - timedelta(hours=1), end)
+        d0, d1 = c0.date(), c1.date()
+        tag = f"{d0}..{d1}"
+        for name, fn in [
+            ("openmeteo_weather", lambda: f.fetch_openmeteo_weather(start=d0, end=d1)),
+            ("openmeteo_air", lambda: f.fetch_openmeteo_air(start=d0, end=d1)),
+            ("openweather_air", lambda: f.fetch_openweather_air_history(c0.to_pydatetime(), c1.to_pydatetime())),
+        ]:
+            df = _safe(f"{name} {tag}", fn, status)
+            if df is not None and len(df):
+                parts[name].append(df)
+        log.info("fetched chunk %s", tag)
+        c0 = c1 + timedelta(hours=1)
+    frames = []
+    for name, lst in parts.items():
+        if lst:
+            d = pd.concat(lst)
+            frames.append(d[~d.index.duplicated(keep="last")])
+    grid = hourly_index(start, end)
+    raw = pd.concat(frames, axis=1).reindex(grid) if frames else pd.DataFrame(index=grid)
+    return normalise_raw(raw), status

@@ -9,7 +9,7 @@ training features are built identically. See docs/DECISIONS.md D7 (fusion) and D
 import numpy as np
 import pandas as pd
 
-from .config import settings
+from .config import TARGETS, settings
 
 # Every raw column we keep, in a fixed order, so the Hopsworks schema never changes
 # even when a source is down for a run.
@@ -52,6 +52,7 @@ SIDE_FEATURES = ["omaq_aqi"]
 # only for metrics where an additive bias makes sense.
 OFFSET_CORRECTED = {"aqi", "pm2_5", "pm10", "temperature_c", "humidity_pct", "pressure_hpa"}
 MIN_OVERLAP_FOR_OFFSET = 12
+OFFSET_WINDOW_H = 14 * 24 + 1
 
 # Imputation (D8)
 MAX_GAP_H = 3
@@ -65,9 +66,13 @@ DERIVED_BASE = ["aqi", "pm2_5", "temperature_c", "humidity_pct", "precip_mm", "r
                 "uv_index", "wind_speed_ms", "pressure_hpa"]
 
 
+def _utc(ts):
+    ts = pd.Timestamp(ts)
+    return ts.tz_localize("UTC") if ts.tz is None else ts.tz_convert("UTC")
+
+
 def hourly_index(start, end):
-    return pd.date_range(pd.Timestamp(start).floor("h"), pd.Timestamp(end).floor("h"),
-                         freq="h", tz="UTC", name="timestamp")
+    return pd.date_range(_utc(start).floor("h"), _utc(end).floor("h"), freq="h", name="timestamp")
 
 
 def normalise_raw(raw: pd.DataFrame) -> pd.DataFrame:
@@ -95,9 +100,11 @@ def fuse(raw: pd.DataFrame) -> pd.DataFrame:
         for fb in cols[1:]:
             f = raw[fb]
             if name in OFFSET_CORRECTED:
-                both = s.notna() & f.notna()
-                if both.sum() >= MIN_OVERLAP_FOR_OFFSET:
-                    f = f + float((s[both] - f[both]).median())
+                diff = s - f
+                if diff.notna().sum() >= MIN_OVERLAP_FOR_OFFSET:
+                    # local (±7 days) median offset: the bias between sources is seasonal
+                    local = diff.rolling(OFFSET_WINDOW_H, center=True, min_periods=MIN_OVERLAP_FOR_OFFSET).median()
+                    f = f + local.fillna(float(diff.median()))
             fill = s.isna() & f.notna()
             s[fill] = f[fill]
             n_fallback += fill.astype("int64")
@@ -177,6 +184,23 @@ def add_derived_features(df: pd.DataFrame) -> pd.DataFrame:
 def build_features(raw: pd.DataFrame) -> pd.DataFrame:
     """Full pipeline. Rows need >= 48h of context before them for complete lags/rolls."""
     return add_derived_features(add_time_features(impute(fuse(raw))))
+
+
+HORIZON_H = 24
+
+
+def add_targets(feats: pd.DataFrame, horizon: int = HORIZON_H) -> pd.DataFrame:
+    """`target_<metric>` = value `horizon` hours later. Needs a gap-free hourly index.
+
+    The newest `horizon` rows get NaN targets: they are inference-only rows.
+    """
+    expected = hourly_index(feats.index.min(), feats.index.max())
+    if len(feats.index) != len(expected) or not feats.index.equals(expected):
+        raise ValueError("add_targets needs a complete hourly index")
+    out = feats.copy()
+    for t in TARGETS:
+        out[f"target_{t}"] = out[t].shift(-horizon)
+    return out
 
 
 def feature_columns() -> list[str]:

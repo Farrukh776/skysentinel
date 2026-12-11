@@ -26,6 +26,17 @@ def test_priority_and_offset_corrected_fallback():
     assert (out["omaq_aqi"] == 80).all()                  # secondary kept as its own feature
 
 
+def test_offset_is_local_not_global():
+    n = 60 * 24
+    owa = np.where(np.arange(n) < 30 * 24, 200.0, 50.0)  # season 1: +100 vs secondary, season 2: -50
+    omaq = np.where(np.arange(n) < 30 * 24, 100.0, 100.0)
+    owa[10 * 24:10 * 24 + 24] = np.nan     # gap in season 1
+    owa[50 * 24:50 * 24 + 24] = np.nan     # gap in season 2
+    out = F.fuse(_raw(n, owa_aqi=owa, omaq_aqi=omaq))
+    assert (out["aqi"].iloc[10 * 24:11 * 24] == 200).all()
+    assert (out["aqi"].iloc[50 * 24:51 * 24] == 50).all()
+
+
 def test_no_offset_with_too_little_overlap():
     v = np.full(10, np.nan)
     v[0] = 50
@@ -85,6 +96,32 @@ def test_wind_components():
     out = F.build_features(_raw(24, om_wind_speed_ms=2.0, om_wind_dir_deg=90.0))  # wind from east
     assert out["wind_u"].iloc[0] == pytest.approx(-2.0)
     assert out["wind_v"].iloc[0] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_targets_shift_24h_and_newest_rows_empty():
+    feats = F.build_features(_raw(72, om_temperature_c=np.arange(72, dtype=float)))
+    t = F.add_targets(feats)
+    assert t["target_temperature_c"].iloc[10] == 34
+    assert t["target_temperature_c"].tail(24).isna().all()
+    assert t["target_temperature_c"].iloc[-25] == 71
+
+
+def test_targets_reject_gappy_index():
+    feats = F.build_features(_raw(48, om_temperature_c=1.0))
+    with pytest.raises(ValueError):
+        F.add_targets(feats.drop(feats.index[5]))
+
+
+def test_store_frame_roundtrip_with_hopsworks_timezone():
+    from skysentinel.feature_store import from_store_frame
+
+    feats = F.build_features(_raw(48, om_temperature_c=20.0))
+    stored = to_store_frame(feats, F.feature_columns())
+    # Hopsworks hands timestamps back as microsecond 'Etc/UTC'
+    stored["timestamp"] = stored["timestamp"].dt.tz_convert("Etc/UTC").astype("datetime64[us, Etc/UTC]")
+    back = from_store_frame(stored.sample(frac=1, random_state=0))
+    assert back.index.equals(feats.index)
+    F.add_targets(back)  # must not raise
 
 
 def test_store_frame_schema():
