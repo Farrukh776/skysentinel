@@ -64,17 +64,24 @@ def make_dataset(feats: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def time_split(df: pd.DataFrame, val_days: int = 150, gap_h: int = HORIZON_H):
-    """Chronological split on origin time. The last `val_days` of rows WITH targets are validation.
+def time_split(df: pd.DataFrame, val_days: int = 150, test_days: int = 30, gap_h: int = HORIZON_H):
+    """Chronological train | validation | test split on origin time (rows with targets only).
 
-    `gap_h` rows before validation are dropped from training, so no training target overlaps
-    the validation period (a training row's target sits 24 h after its origin).
+    - test: the newest `test_days`, never used for any choice; it gives the reported scores
+    - validation: the `val_days` before that, used to pick models and for champion/challenger
+    - train: everything earlier
+    `gap_h` hours are purged before validation and before test, so no target of an earlier
+    split falls inside a later one (a row's target sits 24 h after its origin).
     """
-    labelled = df.index[df["target_aqi"].notna()]
-    val_start = labelled.max() - pd.Timedelta(days=val_days) + pd.Timedelta(hours=1)
-    train = df.loc[: val_start - pd.Timedelta(hours=gap_h + 1)]
-    val = df.loc[val_start: labelled.max()]
-    return train, val, val_start
+    one_h, gap = pd.Timedelta(hours=1), pd.Timedelta(hours=gap_h)
+    end = df.index[df["target_aqi"].notna()].max()
+    test_start = end - pd.Timedelta(days=test_days) + one_h
+    val_end = test_start - gap - one_h if test_days else end
+    val_start = val_end - pd.Timedelta(days=val_days) + one_h
+    train = df.loc[: val_start - gap - one_h]
+    val = df.loc[val_start:val_end]
+    test = df.loc[test_start:end] if test_days else df.iloc[0:0]
+    return train, val, test, val_start
 
 
 def _y(df, t):

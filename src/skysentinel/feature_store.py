@@ -58,12 +58,35 @@ def from_store_frame(df: pd.DataFrame) -> pd.DataFrame:
     return out.sort_index()
 
 
+def read_with_retry(fg, attempts: int = 3, pause_s: float = 20.0) -> pd.DataFrame:
+    """fg.read() with retries on the fast Arrow Flight reader, then a Hive fallback.
+
+    Seen on the free tier: Flight timeouts and transient 'Permission denied' on HUDI metadata
+    while a materialisation job commits. Hive is slower but reads the same data.
+    """
+    import time
+
+    last = None
+    for i in range(attempts):
+        try:
+            return fg.read()
+        except Exception as e:
+            last = e
+            log.warning("read %s attempt %d failed: %s", fg.name, i + 1, str(e)[:160])
+            time.sleep(pause_s)
+    try:
+        log.warning("falling back to Hive for %s", fg.name)
+        return fg.read(read_options={"use_hive": True})
+    except Exception:
+        raise last
+
+
 def read_features(fs) -> pd.DataFrame:
-    return from_store_frame(feature_group(fs).read())
+    return from_store_frame(read_with_retry(feature_group(fs)))
 
 
 def read_raw(fs) -> pd.DataFrame:
-    return from_store_frame(raw_group(fs).read())
+    return from_store_frame(read_with_retry(raw_group(fs)))
 
 
 def _group(fs, name_version, description):

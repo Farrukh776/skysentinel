@@ -25,12 +25,22 @@ MIN_COMPARE_ROWS = 24 * 7
 
 # ----------------------------------------------------------------------------- forecaster bundle
 class Forecaster:
-    """The deployable bundle: one chosen component per target, plus its validation metrics."""
+    """The deployable bundle: one chosen component per target, plus its metrics.
 
-    def __init__(self, components: dict, metrics: dict, meta: dict):
+    - components      : what is SERVED (the chosen configuration refit on all labelled data, D15)
+    - eval_components : the same configuration fitted on the training split only; used for the
+                        honest test scores, champion/challenger and out-of-sample hindcasts
+    """
+
+    def __init__(self, components: dict, metrics: dict, meta: dict, eval_components: dict | None = None):
         self.components = components  # MODEL_TARGETS -> Component
         self.metrics = metrics          # MODEL_TARGETS -> metric dict
         self.meta = meta
+        self.eval_components = eval_components if eval_components is not None else dict(components)
+
+    def evaluation_view(self) -> "Forecaster":
+        """The holdout-fitted twin (for scoring on data the served models have seen)."""
+        return Forecaster(self.eval_components, self.metrics, self.meta)
 
     def predict_frame(self, df: pd.DataFrame, idx: pd.DatetimeIndex) -> pd.DataFrame:
         """Forecasts for origin + 24 h, one column per forecast metric (config.TARGETS)."""
@@ -87,11 +97,23 @@ def _common_mask(y, preds):
     return m
 
 
-def train_and_select(df: pd.DataFrame, val_days=150, use_lstm=True, use_sarimax=True):
-    """Fit every candidate on train, score on validation, pick the lowest RMSE per target."""
-    train, val, val_start = M.time_split(df, val_days)
-    log.info("train %s .. %s (%d rows) | val %s .. %s (%d rows)", train.index.min(), train.index.max(),
-             len(train), val.index.min(), val.index.max(), len(val))
+def score_all(t, preds: dict, frame: pd.DataFrame) -> tuple[dict, int]:
+    """Metrics for every candidate on the same rows (where all of them have a prediction)."""
+    y = M._y(frame, t)
+    mask = _common_mask(y, preds.values())
+    scores = {name: M.evaluate(t, y[mask], p[mask]) for name, p in preds.items()}
+    base = scores["persistence"]["rmse"]
+    for s in scores.values():
+        s["skill_vs_persistence"] = 1 - s["rmse"] / base if base else None
+    return scores, int(mask.sum())
+
+
+def train_and_select(df: pd.DataFrame, val_days=150, test_days=30, use_lstm=True, use_sarimax=True):
+    """Fit every candidate on train, pick the lowest validation RMSE per target, and report
+    every candidate on the untouched test period (which never influences any choice)."""
+    train, val, test, val_start = M.time_split(df, val_days, test_days)
+    log.info("train %s .. %s (%d) | val %s .. %s (%d) | test %s .. %s (%d)", train.index.min(), train.index.max(),
+             len(train), val.index.min(), val.index.max(), len(val), test.index.min(), test.index.max(), len(test))
     lstm = None
     if use_lstm:
         t0 = time.time()
@@ -100,28 +122,105 @@ def train_and_select(df: pd.DataFrame, val_days=150, use_lstm=True, use_sarimax=
     results, chosen, fitted = {}, {}, {}
     for t in M.MODEL_TARGETS:
         cands = [c for c in candidates(t, lstm) if use_sarimax or c.kind != "sarimax"]
-        preds = {}
+        p_val, p_test = {}, {}
         for c in cands:
             t0 = time.time()
             c.fit(train)
-            preds[c.describe()] = c.predict(df, val.index)
+            p_val[c.describe()] = c.predict(df, val.index)
+            if len(test):
+                p_test[c.describe()] = c.predict(df, test.index)
             log.info("  %-14s %-28s fit+predict %.1fs", t, c.describe(), time.time() - t0)
-        y = M._y(val, t)
-        mask = _common_mask(y, preds.values())
-        scores = {name: M.evaluate(t, y[mask], p[mask]) for name, p in preds.items()}
+        scores, n_val = score_all(t, p_val, val)
         best = min(scores, key=lambda n: scores[n]["rmse"])
-        base = scores["persistence"]["rmse"]
-        for s in scores.values():
-            s["skill_vs_persistence"] = 1 - s["rmse"] / base if base else None
-        results[t] = {"scores": scores, "best": best, "val_rows": int(mask.sum())}
+        test_scores, n_test = score_all(t, p_test, test) if len(test) else ({}, 0)
+        results[t] = {"scores": scores, "test_scores": test_scores, "best": best,
+                      "val_rows": n_val, "test_rows": n_test}
         chosen[t] = next(c for c in cands if c.describe() == best)
         fitted[t] = cands
-        log.info("%s -> best %s (rmse %.3f vs persistence %.3f)", t, best, scores[best]["rmse"], base)
-    meta = {"val_start": str(val_start), "val_end": str(val.index.max()), "train_start": str(train.index.min()),
-            "train_end": str(train.index.max()), "val_days": val_days, "lstm_epochs": len(lstm.history) if lstm else 0}
-    fc = Forecaster(chosen, {t: results[t]["scores"][results[t]["best"]] | {"model": results[t]["best"]}
-                             for t in M.MODEL_TARGETS}, meta)
-    return fc, results, fitted, val
+        tb = test_scores.get(best, {})
+        log.info("%s -> best %s | val rmse %.3f (persistence %.3f) | test rmse %s", t, best, scores[best]["rmse"],
+                 scores["persistence"]["rmse"], f"{tb['rmse']:.3f}" if tb else "n/a")
+    from .features import FEATURE_VERSION
+
+    meta = {"feature_version": FEATURE_VERSION,
+            "train_start": str(train.index.min()), "train_end": str(train.index.max()),
+            "val_start": str(val_start), "val_end": str(val.index.max()),
+            "test_start": str(test.index.min()) if len(test) else None,
+            "test_end": str(test.index.max()) if len(test) else None,
+            "val_days": val_days, "test_days": test_days, "lstm_epochs": len(lstm.history) if lstm else 0}
+    fc = Forecaster(chosen, {t: _deployed_metrics(results[t]) for t in M.MODEL_TARGETS}, meta)
+    return fc, results, fitted, val, test
+
+
+def _deployed_metrics(r: dict) -> dict:
+    """Reported metrics of a chosen model: TEST scores (honest), with its validation RMSE kept."""
+    best = r["best"]
+    out = dict(r["test_scores"].get(best) or r["scores"][best])
+    out |= {"model": best, "val_rmse": r["scores"][best]["rmse"],
+            "scored_on": "test" if r["test_scores"] else "validation"}
+    return out
+
+
+def refit_for_deployment(fc: Forecaster, df: pd.DataFrame) -> Forecaster:
+    """Refit each chosen configuration on ALL labelled rows (train + validation + test) for serving.
+
+    Model choice and reported scores come from the holdout fits (kept as eval_components). Without
+    this refit the served models would never learn from the last val+test months, and a drift-
+    triggered retrain could not adapt to recent conditions.
+    """
+    labelled = df[df["target_aqi"].notna()]
+    lstm = M.LSTMNet().fit(labelled) if any(isinstance(c, M.LSTMComponent) for c in fc.components.values()) else None
+    served = {}
+    for t, comp in fc.components.items():
+        served[t] = _clone(comp, lstm).fit(labelled)
+    log.info("refit %d chosen models on all labelled data (until %s)", len(served), labelled.index.max())
+    return Forecaster(served, fc.metrics, fc.meta | {"served_fit_until": str(labelled.index.max())},
+                      eval_components=dict(fc.components))
+
+
+def _clone(comp: M.Component, lstm: M.LSTMNet | None) -> M.Component:
+    """An untrained copy of a component with the same settings."""
+    if isinstance(comp, M.Sklearn):
+        return M.Sklearn(comp.target, comp.kind, comp.train_start)
+    if isinstance(comp, M.Sarimax):
+        return M.Sarimax(comp.target, comp.fit_days)
+    if isinstance(comp, M.LSTMComponent):
+        return M.LSTMComponent(comp.target, lstm)
+    return M.Persistence(comp.target)
+
+
+def seasonal_backtest(df: pd.DataFrame, fc: Forecaster, start="2025-12-01", end="2026-02-28",
+                      min_train_days: int = 90) -> dict:
+    """Re-train each deployed model type on data before `start` and score it on [start, end]
+    against persistence. Answers: how good is this model in the smog season, which the rolling
+    validation/test windows (summer-autumn) do not cover? (D15)"""
+    start, end = pd.Timestamp(start, tz="UTC"), pd.Timestamp(end, tz="UTC") + pd.Timedelta(hours=23)
+    train = df.loc[: start - pd.Timedelta(hours=M.HORIZON_H + 1)]
+    fold = df.loc[start:end]
+    fold = fold[fold["target_aqi"].notna()]
+    if len(fold) < MIN_COMPARE_ROWS or len(train) < 24 * min_train_days:
+        return {}
+    lstm = (M.LSTMNet().fit(train) if any(isinstance(c, M.LSTMComponent) for c in fc.components.values())
+            else None)
+    out = {"period": f"{start.date()} .. {end.date()}", "train_end": str(train.index.max()), "metrics": {},
+           "aqi_variants": {}}
+    for t, comp in fc.components.items():
+        model, base = _clone(comp, lstm).fit(train), M.Persistence(t).fit(train)
+        preds = {comp.describe(): model.predict(df, fold.index), "persistence": base.predict(df, fold.index)}
+        if t == "aqi":  # does the deployed variant's training window matter in winter? score both
+            for v in (M.Sklearn("aqi", "rf"), M.Sklearn("aqi", "rf_recent", AQI_RECENT_START)):
+                if v.describe() not in preds:
+                    preds[v.describe()] = v.fit(train).predict(df, fold.index)
+        scores, n = score_all(t, preds, fold)
+        if t == "aqi":
+            out["aqi_variants"] = {k: {"rmse": s["rmse"], "skill_vs_persistence": s["skill_vs_persistence"]}
+                                   for k, s in scores.items()}
+        out["metrics"][M.metric_name(t)] = {"model": comp.describe(), "rows": n, **scores[comp.describe()],
+                                            "persistence_rmse": scores["persistence"]["rmse"]}
+        log.info("winter backtest %-14s %-26s rmse %.3f vs persistence %.3f (skill %+.0f%%)", t, comp.describe(),
+                 scores[comp.describe()]["rmse"], scores["persistence"]["rmse"],
+                 100 * scores[comp.describe()]["skill_vs_persistence"])
+    return out
 
 
 def champion_challenger(challenger: Forecaster, champion: Forecaster | None, df, val):
@@ -132,32 +231,61 @@ def champion_challenger(challenger: Forecaster, champion: Forecaster | None, df,
     """
     if champion is None:
         return challenger, {t: "new (no champion)" for t in M.MODEL_TARGETS}, True
-    comps, metrics, decisions, changed = {}, {}, {}, False
+    old_v, new_v = champion.meta.get("feature_version"), challenger.meta.get("feature_version")
+    if old_v != new_v:  # different feature definitions: scores are not comparable (D15)
+        why = f"replaced: feature version changed ({old_v or 'unversioned'} -> {new_v})"
+        return challenger, {t: why for t in M.MODEL_TARGETS}, True
+    if not hasattr(champion, "eval_components"):  # pre-refit bundle: serves holdout-only fits
+        why = "replaced: champion predates refit-on-all-data serving"
+        return challenger, {t: why for t in M.MODEL_TARGETS}, True
+    # compare the HOLDOUT fits (never the served refits, which may have seen the validation rows)
+    old_eval = getattr(champion, "eval_components", champion.components)
+    comps, evals, metrics, decisions, changed = {}, {}, {}, {}, False
+
+    def take_new(t, why):
+        comps[t], evals[t], metrics[t], decisions[t] = (challenger.components[t], challenger.eval_components[t],
+                                                        challenger.metrics[t], why)
+
     for t in M.MODEL_TARGETS:
-        new_c = challenger.components[t]
-        old_c = champion.components.get(t)
+        new_c, old_c = challenger.eval_components[t], old_eval.get(t)
         if old_c is None:
-            comps[t], metrics[t], decisions[t], changed = new_c, challenger.metrics[t], "new target", True
+            take_new(t, "new target")
+            changed = True
             continue
         cutoff = pd.Timestamp(old_c.trained_until) + pd.Timedelta(hours=M.HORIZON_H)
         idx = val.index[val.index > cutoff]
         if len(idx) < MIN_COMPARE_ROWS:
-            comps[t], metrics[t] = new_c, challenger.metrics[t]
-            decisions[t], changed = f"replaced: only {len(idx)} comparable rows", True
+            take_new(t, f"replaced: only {len(idx)} comparable rows")
+            changed = True
             continue
         y = M._y(val.loc[idx], t)
         p_new, p_old = new_c.predict(df, idx), old_c.predict(df, idx)
         m = _common_mask(y, [p_new, p_old])
         s_new, s_old = M.evaluate(t, y[m], p_new[m]), M.evaluate(t, y[m], p_old[m])
         if s_new["rmse"] < s_old["rmse"]:
-            comps[t], metrics[t], changed = new_c, challenger.metrics[t], True
-            decisions[t] = f"replaced: {new_c.describe()} {s_new['rmse']:.3f} < {old_c.describe()} {s_old['rmse']:.3f}"
+            take_new(t, f"replaced: {new_c.describe()} {s_new['rmse']:.3f} < {old_c.describe()} {s_old['rmse']:.3f}")
+            changed = True
         else:
-            comps[t] = old_c
+            comps[t], evals[t] = champion.components[t], old_c
             metrics[t] = champion.metrics[t] | {"recheck_rmse": s_old["rmse"]}
             decisions[t] = f"kept: {old_c.describe()} {s_old['rmse']:.3f} <= {new_c.describe()} {s_new['rmse']:.3f}"
-    merged = Forecaster(comps, metrics, challenger.meta | {"decisions": decisions})
+    merged = Forecaster(comps, metrics, challenger.meta | {"decisions": decisions}, eval_components=evals)
     return merged, decisions, changed
+
+
+def rescore_on_test(fc: Forecaster, df: pd.DataFrame, test: pd.DataFrame) -> Forecaster:
+    """Report every DEPLOYED model (new or kept) on the untouched test rows, with persistence skill
+    on the same rows. Kept champions were trained before the test period, so this stays honest."""
+    if not len(test):
+        return fc
+    for t, comp in fc.eval_components.items():  # holdout fits: the served refits have seen the test rows
+        if pd.Timestamp(comp.trained_until) + pd.Timedelta(hours=M.HORIZON_H) >= test.index.min():
+            continue  # would be scored on data it trained on: keep its earlier metrics
+        scores, n = score_all(t, {"deployed": comp.predict(df, test.index),
+                                  "persistence": M.Persistence(t).predict(df, test.index)}, test)
+        fc.metrics[t] = scores["deployed"] | {"model": comp.describe(), "scored_on": "test", "test_rows": n,
+                                              "val_rmse": fc.metrics[t].get("val_rmse", fc.metrics[t].get("recheck_rmse"))}
+    return fc
 
 
 # ----------------------------------------------------------------------------- registry
@@ -166,7 +294,7 @@ def registry_metrics(fc: Forecaster) -> dict:
     out = {}
     for t, m in fc.metrics.items():
         name = M.metric_name(t)
-        for k in ("rmse", "mae", "r2", "skill_vs_persistence"):
+        for k in ("rmse", "mae", "r2", "skill_vs_persistence", "val_rmse"):  # test scores + val RMSE
             if m.get(k) is not None:
                 out[f"{name}_{k}"] = round(float(m[k]), 5)
     return out
@@ -196,25 +324,31 @@ def register(mr, fc: Forecaster, path: Path):
 
 
 # ----------------------------------------------------------------------------- reports
-def write_report(results: dict, fc: Forecaster, decisions: dict, out_dir=REPORT_DIR):
+def write_report(results: dict, fc: Forecaster, decisions: dict, winter: dict | None = None, out_dir=REPORT_DIR):
+    """metrics.json (everything), comparison.csv (every model x metric x split) and the skill figure
+    (TEST split: the period no choice was made on)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rep = {"meta": fc.meta, "decisions": decisions,
-           "deployed": {M.metric_name(t): c.describe() for t, c in fc.components.items()},
-           "validation": {M.metric_name(t): r for t, r in results.items()}}
+           "deployed": {M.metric_name(t): {"model": c.describe(), **fc.metrics[t]} for t, c in fc.components.items()},
+           "candidates": {M.metric_name(t): r for t, r in results.items()},
+           "winter_backtest": winter or {}}
     (out_dir / "metrics.json").write_text(json.dumps(rep, indent=2, default=str))
     rows = []
     for t, r in results.items():
-        for name, s in r["scores"].items():
-            rows.append({"metric": M.metric_name(t), "model": name, **{k: s.get(k) for k in
-                         ("rmse", "mae", "r2", "skill_vs_persistence")}, "best": name == r["best"]})
+        for split, scores in (("validation", r["scores"]), ("test", r["test_scores"])):
+            for name, s in scores.items():
+                rows.append({"split": split, "metric": M.metric_name(t), "model": name,
+                             **{k: s.get(k) for k in ("rmse", "mae", "r2", "skill_vs_persistence")},
+                             "selected": name == r["best"]})
     table = pd.DataFrame(rows)
     table.to_csv(out_dir / "comparison.csv", index=False)
-    _skill_figure(table, out_dir / "model_comparison.png")
+    split = "test" if (table["split"] == "test").any() else "validation"
+    _skill_figure(table[table["split"] == split], out_dir / "model_comparison.png", split, fc.meta)
     return table
 
 
-def _skill_figure(table: pd.DataFrame, path: Path):
+def _skill_figure(table: pd.DataFrame, path: Path, split="test", meta=None):
     from . import eda
 
     eda._style()
@@ -223,8 +357,10 @@ def _skill_figure(table: pd.DataFrame, path: Path):
     families = ["persistence", "ridge", "rf", "sarimax", "lstm"]
     tab = table.copy()
     tab["family"] = tab["model"].str.replace("_recent", "").str.split(" ").str[0]
-    # best variant per family (e.g. rf vs rf_recent for AQI)
-    piv = tab.groupby(["metric", "family"])["skill_vs_persistence"].max().unstack().reindex(columns=families)
+    tab["best"] = tab["selected"]
+    # one cell per family: the selected variant if this family won, else its better variant
+    tab = tab.sort_values(["best", "skill_vs_persistence"], ascending=False)
+    piv = tab.groupby(["metric", "family"])["skill_vs_persistence"].first().unstack().reindex(columns=families)
     piv = piv.reindex([M.metric_name(t) for t in M.MODEL_TARGETS])
     fig, ax = plt.subplots(figsize=(9, 5.2), constrained_layout=True)
     lim = 0.6
@@ -242,7 +378,11 @@ def _skill_figure(table: pd.DataFrame, path: Path):
             ax.text(j, i, f"{v:+.0%}" + (" ★" if is_best else ""), ha="center", va="center", fontsize=8,
                     color="white" if abs(v) > 0.4 else eda.INK, fontweight="bold" if is_best else "normal")
     fig.colorbar(im, ax=ax, label="RMSE skill vs persistence (higher = better)", shrink=0.85)
-    ax.set_title("Validation skill over the 24 h persistence baseline (★ = deployed)", loc="left")
+    period = ""
+    if meta and meta.get(f"{split}_start"):
+        period = f", {str(meta[f'{split}_start'])[:10]} – {str(meta[f'{split}_end'])[:10]}"
+    ax.set_title(f"{split.capitalize()} skill over the 24 h persistence baseline{period} "
+                 "(★ = chosen on validation)", loc="left")
     fig.savefig(path, dpi=130)
     plt.close(fig)
 

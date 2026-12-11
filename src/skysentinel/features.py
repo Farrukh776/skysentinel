@@ -56,12 +56,10 @@ SIDE_FEATURES = ["omaq_aqi"] + NWP_COLUMNS
 # only for metrics where an additive bias makes sense.
 OFFSET_CORRECTED = {"aqi", "pm2_5", "pm10", "temperature_c", "humidity_pct", "pressure_hpa"}
 MIN_OVERLAP_FOR_OFFSET = 12
-OFFSET_WINDOW_H = 14 * 24 + 1
+OFFSET_WINDOW_H = 7 * 24
 
 # Imputation (D8)
 MAX_GAP_H = 3
-STEP_VARS = {"precip_mm", "rain_prob", "wind_dir_deg",  # not interpolated: forward-fill only
-             "nwp24_precip_mm", "nwp24_wind_dir_deg"}
 CLIP = {"aqi": (0, 500), "humidity_pct": (0, 100), "rain_prob": (0, 100), "cloud_pct": (0, 100),
         "uv_index": (0, None), "precip_mm": (0, None), "wind_speed_ms": (0, None),
         "pm2_5": (0, None), "pm10": (0, None)}
@@ -105,11 +103,13 @@ def fuse(raw: pd.DataFrame) -> pd.DataFrame:
         for fb in cols[1:]:
             f = raw[fb]
             if name in OFFSET_CORRECTED:
+                # median offset over the PAST 7 days only (the bias between sources is seasonal).
+                # Causal, so a backfilled hour is built exactly as the live pipeline would have
+                # built it: no future data. Fallbacks: all past overlap, then no offset.
                 diff = s - f
-                if diff.notna().sum() >= MIN_OVERLAP_FOR_OFFSET:
-                    # local (±7 days) median offset: the bias between sources is seasonal
-                    local = diff.rolling(OFFSET_WINDOW_H, center=True, min_periods=MIN_OVERLAP_FOR_OFFSET).median()
-                    f = f + local.fillna(float(diff.median()))
+                trailing = diff.rolling(OFFSET_WINDOW_H, min_periods=MIN_OVERLAP_FOR_OFFSET).median()
+                expanding = diff.expanding(min_periods=MIN_OVERLAP_FOR_OFFSET).median()
+                f = f + trailing.fillna(expanding).fillna(0.0)
             fill = s.isna() & f.notna()
             s[fill] = f[fill]
             n_fallback += fill.astype("int64")
@@ -120,30 +120,18 @@ def fuse(raw: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _short_gap_mask(s: pd.Series, max_len: int) -> pd.Series:
-    """True at NaNs that belong to a run of at most max_len consecutive NaNs."""
-    na = s.isna()
-    run_id = (~na).cumsum()
-    run_len = na.groupby(run_id).transform("sum")
-    return na & (run_len <= max_len)
-
-
 def impute(df: pd.DataFrame, max_gap=MAX_GAP_H) -> pd.DataFrame:
-    """Fill short gaps only (D8). Longer gaps stay NaN and are dropped at training time."""
+    """Carry the last value forward for at most `max_gap` hours (D8, revised 2026-12-11).
+
+    Strictly causal: an hour is only filled from earlier hours, exactly as the live pipeline
+    can. (Interpolation would use the next reading, i.e. future data, in the backfill.)
+    Hours further into a longer outage stay NaN and are dropped at training time.
+    """
     df = df.copy()
     cols = list(FUSION) + SIDE_FEATURES
     was_na = df[cols].isna()
     for c in cols:
-        s = df[c]
-        short = _short_gap_mask(s, max_gap)
-        if not short.any():
-            continue
-        ffilled = s.ffill()
-        if c in STEP_VARS:
-            filled = ffilled
-        else:
-            filled = s.interpolate(method="time", limit_area="inside").fillna(ffilled)
-        df[c] = s.where(~short, filled)
+        df[c] = df[c].ffill(limit=max_gap)
     for c, (lo, hi) in CLIP.items():
         df[c] = df[c].clip(lower=lo, upper=hi)
     df["n_imputed"] = (was_na & df[cols].notna()).sum(axis=1).astype("int64")
@@ -199,6 +187,9 @@ def build_features(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 HORIZON_H = 24
+# Bump whenever a feature's definition changes. Models trained on another feature version are
+# not comparable, so champion/challenger replaces them outright (D15).
+FEATURE_VERSION = "2.1-causal"
 
 
 def add_targets(feats: pd.DataFrame, horizon: int = HORIZON_H) -> pd.DataFrame:

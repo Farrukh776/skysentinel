@@ -35,9 +35,21 @@ def df():
 
 
 def test_time_split_has_no_leakage(df):
-    train, val, val_start = M.time_split(df, val_days=10)
-    assert train.index.max() + pd.Timedelta(hours=24) < val.index.min()  # train targets end before val
-    assert val.index.min() == val_start and val["target_aqi"].notna().all()
+    train, val, test, val_start = M.time_split(df, val_days=10, test_days=3)
+    # a row's target is 24 h after its origin: no earlier split's target may fall in a later split
+    assert train.index.max() + pd.Timedelta(hours=24) < val.index.min()
+    assert val.index.max() + pd.Timedelta(hours=24) < test.index.min()
+    assert val.index.min() == val_start
+    assert val["target_aqi"].notna().all() and test["target_aqi"].notna().all()
+    assert len(test) == 3 * 24 and len(val) == 10 * 24
+
+
+def test_seasonal_backtest_scores_deployed_models(df):
+    fc, *_ = T.train_and_select(df, val_days=5, test_days=3, use_lstm=False, use_sarimax=False)
+    bt = T.seasonal_backtest(df, fc, start=str(df.index[24 * 31].date()), end=str(df.index[24 * 38].date()), min_train_days=20)
+    assert set(bt["metrics"]) == set(M.TARGETS)
+    for m in bt["metrics"].values():
+        assert m["rows"] > 0 and "persistence_rmse" in m
 
 
 def test_circular_metrics():
@@ -60,7 +72,7 @@ def test_persistence_is_value_at_origin(df):
 
 @pytest.mark.parametrize("kind", ["ridge", "rf"])
 def test_sklearn_fits_and_predicts(df, kind):
-    train, val, _ = M.time_split(df, val_days=10)
+    train, val, test, _ = M.time_split(df, val_days=10, test_days=3)
     for t in ["aqi", "wind_vec"]:
         c = M.Sklearn(t, kind).fit(train)
         p = c.predict(df, val.index)
@@ -70,7 +82,7 @@ def test_sklearn_fits_and_predicts(df, kind):
 
 
 def test_sarimax_vectorised_forecast_matches_statsmodels(df):
-    train, val, _ = M.time_split(df, val_days=10)
+    train, val, test, _ = M.time_split(df, val_days=10, test_days=3)
     c = M.Sarimax("temperature_c", fit_days=20).fit(train)
     origin = val.index[30]
     vec = c.predict(df, pd.DatetimeIndex([origin]))[0]
@@ -89,7 +101,7 @@ def test_sarimax_predicts_beyond_the_data(df):
 
 @pytest.mark.skipif(not HAS_TORCH, reason="torch not installed")
 def test_lstm_multi_output(df):
-    train, val, _ = M.time_split(df, val_days=10)
+    train, val, test, _ = M.time_split(df, val_days=10, test_days=3)
     net = M.LSTMNet(hidden=8, epochs=2).fit(train)
     for t in ["aqi", "wind_vec", "rain_prob"]:
         p = M.LSTMComponent(t, net).predict(df, val.index)
@@ -97,7 +109,7 @@ def test_lstm_multi_output(df):
 
 
 def test_forecaster_roundtrip_and_champion_logic(df, tmp_path):
-    fc, results, fitted, val = T.train_and_select(df, val_days=10, use_lstm=False, use_sarimax=False)
+    fc, results, fitted, val, test = T.train_and_select(df, val_days=10, test_days=3, use_lstm=False, use_sarimax=False)
     assert set(fc.components) == set(M.MODEL_TARGETS)
     for r in results.values():  # the persistence baseline is always scored
         assert "persistence" in r["scores"]
@@ -108,9 +120,28 @@ def test_forecaster_roundtrip_and_champion_logic(df, tmp_path):
     assert out["forecast_for"] - out["origin"] == pd.Timedelta(hours=24)
     # champion = persistence everywhere; the challenger must replace it only where it is better
     champ = T.Forecaster({t: M.Persistence(t).fit(df.loc[: val.index.min() - pd.Timedelta(hours=25)])
-                          for t in M.MODEL_TARGETS}, {t: {"rmse": 0} for t in M.MODEL_TARGETS}, {})
+                          for t in M.MODEL_TARGETS}, {t: {"rmse": 0} for t in M.MODEL_TARGETS},
+                          {"feature_version": fc.meta["feature_version"]})
     merged, decisions, changed = T.champion_challenger(fc, champ, df, val)
     for t, d in decisions.items():
         assert d.startswith(("kept", "replaced"))
         if fc.components[t].kind == "persistence":
             assert d.startswith("kept")
+    # a champion built on other feature definitions is replaced outright, whatever its score
+    champ.meta = {"feature_version": "old"}
+    merged, decisions, changed = T.champion_challenger(fc, champ, df, val)
+    assert changed and all("feature version changed" in d for d in decisions.values())
+    assert merged is fc
+
+
+def test_refit_serves_all_data_but_keeps_holdout_fits(df):
+    fc, results, fitted, val, test = T.train_and_select(df, val_days=5, test_days=3, use_lstm=False, use_sarimax=False)
+    served = T.refit_for_deployment(fc, df)
+    for t in M.MODEL_TARGETS:
+        s, e = served.components[t], served.eval_components[t]
+        assert pd.Timestamp(s.trained_until) > pd.Timestamp(e.trained_until)   # served model saw recent data
+        assert pd.Timestamp(e.trained_until) < val.index.min()                 # holdout fit did not
+        assert s.describe() == e.describe()
+    # test scores always come from the holdout fit
+    rescored = T.rescore_on_test(served, df, test)
+    assert all(m["scored_on"] == "test" for m in rescored.metrics.values())

@@ -256,3 +256,102 @@ There are 104 features in total. `nwp24_wind_dir_deg` is excluded as a raw angle
 - **SARIMAX is unchanged.** It is univariate and doesn't use these features.
 
 **Caveat for the report:** our targets are themselves Open-Meteo or OpenWeather model data, not station observations. Part of the NWP gain comes from forecasting a model analysis with the same model family. Against real station measurements the skill would be lower.
+
+## D15: Leakage fixes, an untouched test set and a winter backtest (2026-12-11)
+These came from an honest self-review before writing the agents.
+
+**1. Fusion offset is now past-only.** The fallback offset (D7) used a **centred** ±7-day median, so 744 backfilled AQI hours (4.2%) used up to 7 days of *future* data, which the live pipeline can never do. It now uses the **trailing 7-day** median, falling back to the expanding past median and then to no offset.
+
+**2. Imputation is now past-only.** Short gaps used to be filled by time interpolation, which uses the *next* reading. Gaps are now filled by **carrying the last value forward for at most 3 hours** (`ffill(limit=3)`), exactly as the live pipeline can.
+- `tests/test_features.py::test_features_never_use_future_data` rebuilds features with the future cut off and requires identical rows.
+- The backfill now reports 279 carried-forward cells, mostly the first hours of longer rain-probability outages.
+
+**3. The reported scores were optimistic.** The same 150 days were used both to *choose* models and to *report* them.
+- The split is now **train | validation (150 d) | test (30 d)**, with 24 h purged before each.
+- Validation chooses models and decides champion/challenger. The **test period is never used for any choice**, and all reported scores come from it (`rescore_on_test` also covers kept champions).
+- Registry metrics are test scores plus `<metric>_val_rmse`.
+
+**4. Validation never covered winter.** `seasonal_backtest` re-trains each deployed model type on data before 2025-12-01 and scores it on **Dec 2025 – Feb 2026**, the smog season, against persistence.
+
+**5. Feature versioning.** `features.FEATURE_VERSION` ("2.1-causal") is stored in each model's meta. Champion/challenger **replaces a champion outright when its feature version differs**, because scores across different feature definitions aren't comparable. The first retrain after the fix had kept six v2 models trained on the old features. v4 replaced all of them.
+
+**6. Serve models refit on all data (found in the first live agent run).** With validation and test held out, the served models' training data ended in June, six months before serving. A drift-triggered retrain moved that window by only a day, so it could never adapt to recent conditions. Now:
+- The **holdout fit** (training split only) is used to choose the model, for champion/challenger and for the reported test scores. It is kept in the bundle as `eval_components`.
+- The **chosen configuration is then refit on all labelled data** (`refit_for_deployment`), and that refit is what gets served.
+- Out-of-sample hindcasts for the ledger also come from the holdout fits.
+- A champion bundle from before this change is replaced outright.
+
+**Results:** v4 was the first model on causal features. v5 has the same holdout scores, so the table below applies, and serves refits on all data.
+
+**Final results: `skysentinel_forecaster` v4.** The split is train 2024-12-01 → 2026-06-11, validation 2026-06-12 → 11-09, **test 2026-11-10 → 12-10** (720 h).
+
+| Metric | Deployed | Test RMSE | Test R² | Test skill vs persistence | Winter skill |
+|---|---|---|---|---|---|
+| Temperature | RF | 0.53 °C | 0.98 | **+61%** | +47% |
+| Humidity | RF | 4.5 % | 0.96 | **+71%** | +65% |
+| Wind speed | LSTM | 0.47 m/s | 0.65 | **+48%** | +37% |
+| Wind direction | RF | 24.2° | | **+57%** | +53% |
+| Precipitation | Ridge | 0.057 mm/h | 0.18 | +35% | +36% |
+| Rain probability | LSTM | 5.5 pp | 0.36 | +23% | +42% |
+| UV index | RF | 0.13 | 0.99 | +20% | +14% |
+| AQI | RF, trained from 2025-04 | 23.0 | 0.72 | +18% | **−3%** |
+
+**Honest conclusions:**
+- **The weather metrics have strong skill in every season, driven by the NWP features (D14).**
+- **AQI has modest skill in Nov–Dec and none in peak winter.** In the backtest the RF trained from 2025-04 scored −3% and the full-history RF −9%. No forecast of the pollution source itself is available (Open-Meteo has no "previous runs" for air quality), and winter smog episodes are driven by emissions and inversions that our features don't capture.
+- **The test period contains only 4 rain events**, so rain precision and recall aren't meaningful.
+- The LSTM now wins two targets on validation (wind speed, rain probability), helped by the NWP inputs. SARIMAX wins none.
+- **Test scores are higher than validation for several metrics.** The test month (Nov–Dec) is drier and calmer than the validation period (Jun–Nov, monsoon). Scores depend on the season, which is why the winter backtest is reported too.
+
+## D16: Agent layer design (2026-12-11)
+**One LangGraph `StateGraph`** (`src/skysentinel/agents.py`): `START → forecast → alert → (report if daily or a new alert) → drift → END`.
+- Nodes share an `AgentState`.
+- Non-serialisable inputs (features, model, log sink) go in through a `Context`.
+- Each node is wrapped: **an exception is written to `agent_failures` and the graph carries on**, so for example a failed report never stops drift monitoring.
+
+**Forecast Agent:**
+- Uses the latest features plus the registry champion.
+- Any metric the model can't predict, for example because of missing inputs, falls back to persistence and is labelled as such.
+- Every value goes to the **Forecast Ledger** (`forecast_ledger` FG), keyed `<origin>_<metric>`.
+
+**Alert Agent:**
+- **Hazards come from deterministic rules only** (`alerts.py`): US EPA AQI bands; NOAA heat index from temperature and humidity (humidity's hazard is felt as heat); hourly rain intensity (≥ 2.5 / ≥ 7.6 mm/h) and rain probability ≥ 70%; WHO UV bands; Beaufort wind; and dusty dry wind (≥ 8 m/s at < 30% humidity).
+- Three audiences: the general public, sensitive groups and outdoor workers.
+- **The LLM only words the messages.** It gets one JSON call for all new alerts and is validated to cover every hazard and audience.
+- **A new alert is one whose hazard wasn't active in the last 3 hours, or whose severity rose.** Ongoing alerts reuse the earlier wording, so the LLM isn't called every hour.
+
+**Weather Report Agent:**
+- A news-style report of 120–180 words, written from structured facts only (forecast, current values, alerts).
+- Runs daily and after a new alert. Output is validated to 60–320 words and must not be JSON.
+
+**LLM fallbacks (`llm.py`):**
+- Chain: `gpt-oss-120b` → `gpt-oss-20b` → a deterministic template, so the agents **never fail because of the LLM**.
+- Every attempt (prompt, response, latency, status, error) goes to `agent_calls`; failed attempts and template fallbacks also go to `agent_failures`.
+- Groq is called over plain HTTPS, with no extra SDK.
+
+**Logs:** six offline HUDI feature groups (`logstore.py`): `forecast_ledger`, `alerts_log`, `weather_reports`, `agent_calls`, `agent_failures` and `drift_log`. Local JSONL files are used for dry runs and tests.
+
+**Memory between runs** comes from the Forecast Ledger (for model drift), the alerts log (new vs ongoing) and the drift log (retrain cooldown).
+
+**Hourly CI** runs ingestion and agents in **one process** (`run_agents.py --ingest`), so the Forecast Agent uses the fresh rows without waiting for Hopsworks materialisation.
+
+**Hindcasts:** `--hindcast-days N` seeds the ledger with **out-of-sample** hindcasts (origins after the model's training data), marked `source=hindcast`, so model drift can be checked from day one.
+
+## D17: Drift detection (2026-12-11)
+**Data drift (`drift.py`):**
+- PSI (10 quantile bins, ε-smoothed) plus the KS statistic, for 10 monitored features: AQI, PM2.5, temperature, humidity, wind, pressure, UV, and three NWP inputs.
+- Compares the last 7 days with a **seasonally matched reference**: training rows within ±15 days of the same day of year, wrapping across New Year.
+- Comparing December with the whole training year would flag "drift" every season (D12). The matched reference flags only what is unusual for the time of year.
+- Thresholds: PSI ≥ 0.10 moderate, ≥ 0.25 significant.
+
+**Model drift:**
+- The live RMSE of Forecast Ledger entries over the last 7 days, joined with actual values, divided by the model's expected (test) RMSE.
+- A ratio ≥ 1.5 is significant. At least 48 matched forecasts are needed.
+- The RMSE must also have grown by a practically meaningful amount (AQI 10, temperature 0.5 °C, precipitation 0.2 mm, rain probability 5 points, humidity 3 points, UV 0.5, wind speed 0.5 m/s, direction 10°). Without this floor the first real run flagged UV at 1.86× because its error went from 0.12 to 0.23 UV units: harmless, and not worth a retrain.
+
+**Decision and action:**
+- Retrain if any metric shows significant model drift, or at least 3 features show significant data drift.
+- The Drift Agent then calls the GitHub `workflow_dispatch` API for `train.yml`, with the reason as input (wired up in Step 7).
+- **24-hour cooldown**, read from the drift log.
+
+**Logging:** daily runs log a full snapshot to `drift_log`. Hourly runs log only significant events, with the action taken.

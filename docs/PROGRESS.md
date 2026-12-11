@@ -2,7 +2,7 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 6. Agentic layer.** Steps 1–5 are done, plus NWP features (D14): feature groups v2, `skysentinel_forecaster` **v2** in the registry.
+**Current step: 7. CI/CD (GitHub Actions).** Steps 1–6 are done. Model: `skysentinel_forecaster` v5 (served refits, holdout scores in D15).
 
 ## Steps
 
@@ -38,14 +38,21 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Model Registry with champion/challenger per target on leak-free rows: `skysentinel_forecaster` v1 registered and verified (download + forecast)
 - [x] NWP day-ahead features (D14): feature groups v2 re-backfilled; v2 model replaced v1 on 7 of 8 targets (humidity +52%, wind direction +51%, temperature +44%, wind speed +44%, AQI +10% skill vs persistence)
 - [x] SHAP for every target (`app/assets/shap/`); `scripts/train.py` with `--from-cache`, `--no-registry`, `--fast` and `--reason`; 28 unit tests pass
-### 6. Agentic layer (LangGraph)
-- [ ] Shared state and the Forecast Ledger
-- [ ] Forecast Agent
-- [ ] Alert Agent: fixed rules, three audiences, LLM with a template fallback
-- [ ] Weather Report Agent: LLM with a template fallback
-- [ ] Drift Agent: data drift (PSI or KS) and model drift (live error vs validation error), which triggers training
-- [ ] Logs in Hopsworks: forecast ledger, agent calls, failures, drift
+### 6. Agentic layer (LangGraph) ✅ (2026-12-11)
+- [x] One `StateGraph`: forecast → alert → (report if daily or a new alert) → drift; shared `AgentState`; failing nodes are logged and the run continues (D16)
+- [x] Forecast Agent: champion model → 24 h forecast → **Forecast Ledger**; persistence fallback per metric
+- [x] Alert Agent: fixed rules for all six metrics (EPA AQI, NOAA heat index, rain, WHO UV, Beaufort wind, dust); three audiences; the LLM words the messages, validated as JSON, with a template fallback; new vs ongoing alerts
+- [x] Weather Report Agent: 120–180-word news report from facts only; daily and after new alerts; LLM output validated, template fallback
+- [x] Drift Agent: PSI/KS against a seasonally matched training reference, plus model drift (ledger vs actuals ÷ test RMSE); retrain via GitHub `workflow_dispatch` with a 24 h cooldown (D17)
+- [x] Logs in Hopsworks: `forecast_ledger`, `alerts_log`, `weather_reports`, `agent_calls`, `agent_failures`, `drift_log`; LLM chain gpt-oss-120b → 20b → template
+- [x] `scripts/run_agents.py` (`--mode`, `--ingest`, `--hindcast-days`, `--local`); 10 agent tests (outage fallback, dedup, report trigger, retrain cooldown)
+- [x] First real run: Groq report written, 0 errors. Real data drift found (this week is humid and warm vs December norms; AQI is half of the 2024-25-dominated reference)
 
+### Fixes before Step 6 (honest self-review, D15)
+- [x] Fusion offset and imputation made strictly past-only, with a test that rebuilds features without the future
+- [x] Train | validation | **untouched 30-day test** split; all reported scores come from the test set
+- [x] Winter 2025-26 backtest: weather skill holds (+14% to +65%), AQI has no winter skill (−3%)
+- [x] Feature versioning in champion/challenger; serving refits on all data, with holdout fits kept for scoring
 ### 7. CI/CD (GitHub Actions)
 - [ ] Hourly job: ingestion, then the agents
 - [ ] Daily job: training, then the report
@@ -72,3 +79,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11 (Step 4):** Built the EDA module and an executed notebook. Key finding: an OpenWeather AQI regime shift (winter 2024–25 mean 228 vs 2025–26 mean 125). Persistence baselines computed. Fixed wind-direction plots (seam at E) and a file-encoding mistake. 18 tests pass. Note: C: is down to about 0.5 GB free.
 - **2026-12-11 (Step 5):** Built and ran the training pipeline (about 8 minutes). The deployed models beat persistence on all 8 targets, but only by 2–24%. SARIMAX and the LSTM underperform persistence on most targets, and rain events are not predictable from current features. These are honest findings for the report. Model v1 registered. Proposed next improvement: NWP forecast features (D13). C: is critically low; the Codex app's runtime cache on C: keeps growing.
 - **2026-12-11 (NWP):** Added day-ahead forecasts from Open-Meteo's Previous Runs API, aligned to origin with no leakage. Moved to feature groups v2 and re-backfilled. Retrained: v2 registered after replacing v1 on 7 of 8 targets. Champion/challenger was exercised for real for the first time (rain probability kept v1). Live forecast from v2 verified.
+- **2026-12-11 (self-review + Step 6):** Found and fixed two small future leaks (fusion offset, interpolation), optimistic scores (no separate test set), a missing winter evaluation, champions kept across feature changes, and served models that never saw the last 6 months. Built the LangGraph agent layer with six Hopsworks log groups. The first real run worked: Groq report written, real data drift detected. Log history is now prefetched once per run (repeat reads had hung). A real hourly run takes about 24 s with 0 errors; model drift is measured on 168 matched forecasts per metric. Added an absolute floor so tiny errors (UV 0.12 -> 0.23) no longer request a retrain. 43 unit tests pass.

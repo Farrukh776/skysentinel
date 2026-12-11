@@ -50,17 +50,31 @@ def test_missing_sources_keep_schema():
     assert out["aqi"].isna().all()
 
 
-def test_short_gaps_filled_long_gaps_kept():
+def test_gaps_carried_forward_at_most_3h():
     t = np.arange(72, dtype=float)
-    t[10:12] = np.nan   # 2h gap -> interpolated
-    t[30:36] = np.nan   # 6h gap -> stays NaN
-    t[-2:] = np.nan     # 2h trailing gap -> forward-filled
+    t[10:12] = np.nan   # 2h gap -> last value carried forward
+    t[30:36] = np.nan   # 6h gap -> first 3h carried, the rest stays NaN
     out = F.impute(F.fuse(_raw(72, om_temperature_c=t)))
     s = out["temperature_c"]
-    assert s.iloc[10] == pytest.approx(10) and s.iloc[11] == pytest.approx(11)
-    assert s.iloc[30:36].isna().all()
-    assert s.iloc[-1] == 69
+    assert s.iloc[10] == 9 and s.iloc[11] == 9
+    assert (s.iloc[30:33] == 29).all() and s.iloc[33:36].isna().all()
     assert out["n_imputed"].iloc[10] >= 1
+
+
+def test_features_never_use_future_data():
+    """Rebuilding with the future cut off must give identical rows up to the cut."""
+    n = 24 * 20
+    rng = np.random.default_rng(1)
+    owa = 60 + rng.normal(0, 10, n)
+    owa[200:230] = np.nan                    # fallback + offset path
+    temp = 25 + rng.normal(0, 2, n)
+    temp[100:102] = np.nan                   # imputation path
+    raw = _raw(n, owa_aqi=owa, omaq_aqi=90 + rng.normal(0, 5, n), om_temperature_c=temp,
+               om_wind_speed_ms=3.0, om_wind_dir_deg=250.0)
+    full = F.build_features(raw)
+    for cut in (101, 215, 300):
+        part = F.build_features(raw.iloc[: cut + 1])
+        pd.testing.assert_frame_equal(part, full.iloc[: cut + 1], check_freq=False)
 
 
 def test_step_vars_forward_filled_not_interpolated():

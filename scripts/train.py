@@ -21,7 +21,9 @@ from skysentinel.models import make_dataset
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--val-days", type=int, default=150)
+    p.add_argument("--val-days", type=int, default=150, help="model choice + champion/challenger")
+    p.add_argument("--test-days", type=int, default=30, help="untouched, reported scores")
+    p.add_argument("--no-winter", action="store_true", help="skip the winter (smog season) backtest")
     p.add_argument("--from-cache", action="store_true", help="use data/cache/store_features.parquet")
     p.add_argument("--no-registry", action="store_true", help="do not read or write the Model Registry")
     p.add_argument("--fast", action="store_true", help="skip SARIMAX and LSTM (quick local checks)")
@@ -43,8 +45,8 @@ def main(argv=None):
     log.info("features: %d rows, %s .. %s", len(feats), feats.index.min(), feats.index.max())
 
     df = make_dataset(feats)
-    challenger, results, fitted, val = T.train_and_select(df, a.val_days, use_lstm=not a.fast,
-                                                          use_sarimax=not a.fast)
+    challenger, results, fitted, val, test = T.train_and_select(df, a.val_days, a.test_days, use_lstm=not a.fast,
+                                                                use_sarimax=not a.fast)
     challenger.meta |= {"reason": a.reason, "trained_at": str(pd.Timestamp.now(tz="UTC"))}
 
     champion, champ_version = None, None
@@ -57,7 +59,9 @@ def main(argv=None):
         mr = project.get_model_registry()
         champion, champ_version = T.load_champion(mr)
 
+    challenger = T.refit_for_deployment(challenger, df)  # serve on all data; holdout fits kept for scoring
     final, decisions, changed = T.champion_challenger(challenger, champion, df, val)
+    final = T.rescore_on_test(final, df, test)
     for t, d in decisions.items():
         log.info("registry decision %-14s %s", t, d)
 
@@ -69,9 +73,11 @@ def main(argv=None):
         log.info("champion v%s kept for every target; nothing registered", champ_version)
     final.meta["registry_version"] = version
 
-    table = T.write_report(results, final, decisions)
-    best = table[table["best"]][["metric", "model", "rmse", "mae", "r2", "skill_vs_persistence"]]
-    log.info("validation winners:\n%s", best.round(3).to_string(index=False))
+    winter = {} if a.no_winter or a.fast else T.seasonal_backtest(df, final)
+    table = T.write_report(results, final, decisions, winter)
+    best = table[table["selected"]][["split", "metric", "model", "rmse", "mae", "r2", "skill_vs_persistence"]]
+    log.info("selected models (chosen on validation, reported on test):\n%s",
+             best.sort_values(["metric", "split"]).round(3).to_string(index=False))
     if not a.no_shap:
         T.explain(final, fitted, val)
         log.info("SHAP written to %s", T.SHAP_DIR)
