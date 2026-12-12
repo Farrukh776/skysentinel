@@ -383,3 +383,14 @@ These came from an honest self-review before writing the agents.
   - **Fix 1:** hourly runs fetch 96 h and rewrite the newest 48 h (an idempotent upsert), so one missed or late cron run heals itself.
   - **Fix 2:** `make_dataset` reindexes to a complete hourly index. A missing hour becomes a NaN row, the 24 h shift stays aligned and the models mask it out. There is a unit test for this.
 - **AQICN has no live Karachi station right now.** Its map API returns no stations within 3° of the city, and the US Consulate station last reported in March 2025. The fetcher fails cleanly and fusion uses the other AQI sources (D7), so nothing breaks.
+
+## D19: Champion/challenger needs a real margin (2026-12-12)
+**Problem:** the challenger replaced the champion whenever its validation RMSE was lower by any amount. The first CI runs registered v6 and v7 within 40 minutes, for gains of 0.1–0.4%. That is noise, not real improvement. AQI even switched its best model from a Random Forest to persistence (10.098 vs 10.136). The version history became meaningless, and model families flipped back and forth on noise.
+
+**Rule (`training.challenger_wins`), per target, on the same recent validation rows:**
+- **Replace** if the challenger's RMSE is at least **1% lower** (`MIN_IMPROVEMENT`).
+- **Also replace** if the champion's served fit is more than **30 days** older than the challenger's (`MAX_CHAMPION_LAG_DAYS`) and the challenger is within 1% of it. Without this, a kept champion would serve a fit that never sees new data. Karachi's regimes are seasonal (D12), so that matters.
+- **Otherwise keep** the champion. A clearly worse challenger never replaces it, however stale the champion is.
+- Feature-version changes still replace outright (D15).
+
+**Check:** a fast retrain on the same data as v7 now keeps v7 for all 8 targets and registers nothing. One of those, UV, has a 0.4% better challenger, which is correctly not enough. There is a unit test for the rule.

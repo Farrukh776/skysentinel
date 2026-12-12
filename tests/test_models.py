@@ -157,3 +157,11 @@ def test_make_dataset_tolerates_missing_hours():
     assert np.isnan(df.loc[origin, "target_temperature_c"])  # its target was the missing hour
     ok = feats.index[10]
     assert df.loc[ok, "target_temperature_c"] == feats.loc[ok + pd.Timedelta(hours=24), "temperature_c"]
+
+
+def test_challenger_needs_a_real_margin_or_a_stale_champion():
+    assert T.challenger_wins(10.098, 10.136, lag_days=1) is None          # 0.4 %: noise, keep champion
+    assert T.challenger_wins(9.9, 10.136, lag_days=1)                      # 2.3 % better: replace
+    assert T.challenger_wins(10.15, 10.136, lag_days=45)                   # stale champion, challenger within 1 %
+    assert T.challenger_wins(10.5, 10.136, lag_days=45) is None            # stale but clearly worse: keep
+    assert T.challenger_wins(10.10, 10.136, lag_days=None) is None         # unknown age: margin rule only

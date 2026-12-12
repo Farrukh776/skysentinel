@@ -21,6 +21,12 @@ REPORT_DIR = ROOT / "app" / "assets" / "training"
 SHAP_DIR = ROOT / "app" / "assets" / "shap"
 AQI_RECENT_START = "2025-04-01"  # after the 2024-25 winter regime (D12)
 MIN_COMPARE_ROWS = 24 * 7
+# Champion/challenger hysteresis (D19): a challenger must beat the champion's RMSE by this fraction,
+# so noise-level gains (0.1-0.4 %) don't register a new version every day or flip model families...
+MIN_IMPROVEMENT = 0.01
+# ...but a champion whose served fit is this much staler than the challenger's is refreshed anyway,
+# so the kept model keeps up with new data (seasonal regimes, D12).
+MAX_CHAMPION_LAG_DAYS = 30
 
 
 # ----------------------------------------------------------------------------- forecaster bundle
@@ -223,8 +229,27 @@ def seasonal_backtest(df: pd.DataFrame, fc: Forecaster, start="2025-12-01", end=
     return out
 
 
+def challenger_wins(new_rmse: float, old_rmse: float, lag_days: float | None) -> str | None:
+    """Why the challenger replaces the champion, or None to keep the champion (D19)."""
+    if new_rmse < old_rmse * (1 - MIN_IMPROVEMENT):
+        return f">= {MIN_IMPROVEMENT:.0%} better"
+    if lag_days is not None and lag_days > MAX_CHAMPION_LAG_DAYS and new_rmse <= old_rmse * (1 + MIN_IMPROVEMENT):
+        return f"champion {lag_days:.0f} days stale, challenger within {MIN_IMPROVEMENT:.0%}"
+    return None
+
+
+def _served_lag_days(new_c, old_c) -> float | None:
+    """How many days more recent the challenger's served fit is (None if either is unknown)."""
+    a, b = getattr(new_c, "trained_until", None), getattr(old_c, "trained_until", None)
+    if a is None or b is None:
+        return None
+    return (pd.Timestamp(a) - pd.Timestamp(b)) / pd.Timedelta(days=1)
+
+
 def champion_challenger(challenger: Forecaster, champion: Forecaster | None, df, val):
-    """Per target, keep whichever model scores better on the same recent validation rows.
+    """Per target, compare champion and challenger on the same recent validation rows. The
+    challenger wins if it is >= MIN_IMPROVEMENT better, or within that margin when the champion's
+    served fit is more than MAX_CHAMPION_LAG_DAYS staler (D19).
 
     Rows are restricted to origins after the champion's own training data (+24 h), so the
     champion is never scored on data it was trained on.
@@ -262,13 +287,16 @@ def champion_challenger(challenger: Forecaster, champion: Forecaster | None, df,
         p_new, p_old = new_c.predict(df, idx), old_c.predict(df, idx)
         m = _common_mask(y, [p_new, p_old])
         s_new, s_old = M.evaluate(t, y[m], p_new[m]), M.evaluate(t, y[m], p_old[m])
-        if s_new["rmse"] < s_old["rmse"]:
-            take_new(t, f"replaced: {new_c.describe()} {s_new['rmse']:.3f} < {old_c.describe()} {s_old['rmse']:.3f}")
+        score = f"{new_c.describe()} {s_new['rmse']:.3f} vs {old_c.describe()} {s_old['rmse']:.3f}"
+        lag = _served_lag_days(challenger.components[t], champion.components[t])
+        why = challenger_wins(s_new["rmse"], s_old["rmse"], lag)
+        if why:
+            take_new(t, f"replaced: {score} ({why})")
             changed = True
         else:
             comps[t], evals[t] = champion.components[t], old_c
             metrics[t] = champion.metrics[t] | {"recheck_rmse": s_old["rmse"]}
-            decisions[t] = f"kept: {old_c.describe()} {s_old['rmse']:.3f} <= {new_c.describe()} {s_new['rmse']:.3f}"
+            decisions[t] = f"kept: {score} (challenger not >= {MIN_IMPROVEMENT:.0%} better)"
     merged = Forecaster(comps, metrics, challenger.meta | {"decisions": decisions}, eval_components=evals)
     return merged, decisions, changed
 

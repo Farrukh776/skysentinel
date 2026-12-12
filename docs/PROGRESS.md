@@ -6,7 +6,6 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 
 **Next session, start here:**
 - Check that the hourly cron (`7 * * * *`) and the daily cron (01:20 UTC) fired on their own: `gh run list --workflow hourly.yml`. On 2026-12-12 only manual dispatches had run, because GitHub often skips or delays the first slots of a new schedule.
-- Decide whether champion/challenger needs a minimum improvement margin. Right now a new model version is registered almost every day for 0.1–0.4% gains, and on 2026-12-12 AQI switched to persistence (10.098 vs 10.136 RMSE).
 - Step 8: the dashboard reads `app/assets/` (refreshed by CI commits) and the Hopsworks log groups.
 - Open item: the EDA figures and notebook still come from the v1 data. Refresh them (`eda.load(refresh=True)`, `run_all`, re-run the notebook) before Step 8.
 - AQICN has no live Karachi station at the moment (D18); the pipeline carries on without it.
@@ -69,6 +68,7 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Training triggered by drift: the Drift Agent dispatched `train.yml` with the built-in `GITHUB_TOKEN`; the 24 h cooldown blocks repeats (D18)
 - [x] Repository secrets set up (5 keys; no PAT needed)
 - [x] Fixes from the first runs: retry refused Hopsworks jobs, rewrite the last 48 h hourly, tolerate gaps in training (D18); 47 unit tests pass
+- [x] Champion/challenger margin: replace only if ≥ 1% better, or within 1% when the champion is > 30 days staler (D19); 48 unit tests pass
 
 ### 8. Dashboard (Streamlit)
 - [ ] Forecast cards and charts for all six metrics, plus the news report
@@ -93,3 +93,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11 (self-review + Step 6):** Found and fixed two small future leaks (fusion offset, interpolation), optimistic scores (no separate test set), a missing winter evaluation, champions kept across feature changes, and served models that never saw the last 6 months. Built the LangGraph agent layer with six Hopsworks log groups. The first real run worked: Groq report written, real data drift detected. Log history is now prefetched once per run (repeat reads had hung). A real hourly run takes about 24 s with 0 errors; model drift is measured on 168 matched forecasts per metric. Added an absolute floor so tiny errors (UV 0.12 -> 0.23) no longer request a retrain. 43 unit tests pass.
 - **2026-12-12 (Step 7):** Wrote the GitHub Actions workflows (D18). Chose the built-in `GITHUB_TOKEN` over a PAT for drift-triggered retrains, and committing `app/assets` back from CI so the dashboard sees fresh training results. The repo is public, so hourly runs cost nothing.
 - **2026-12-12 (Step 7, CI runs):** Set the secrets and pushed. The first runs found three real problems. (1) Hopsworks' free tier allows about one Spark job at a time, so parallel writes were silently refused; one lost `drift_log` row let a second retrain through the cooldown. (2) A gap of more than 24 h between runs left a missing hour, which broke training. (3) AQICN has no live Karachi station. Fixed (1) with waited, retried writes, proven by a manual job re-run committing a pending write. Fixed (2) with 48 h rewrites and gap-tolerant targets. (3) was already handled by fusion. After the fixes, the hourly, fast-train and full daily runs all pass on CI.
+- **2026-12-12 (D19):** Added a champion/challenger margin after CI registered v6 and v7 for 0.1–0.4% gains. A fast retrain on the same data now keeps v7 for all 8 targets.
