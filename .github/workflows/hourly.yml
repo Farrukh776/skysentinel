@@ -27,7 +27,7 @@ env:
 jobs:
   hourly:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # each Hopsworks job is waited for (and retried), D18
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

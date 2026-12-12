@@ -373,3 +373,13 @@ These came from an honest self-review before writing the agents.
 **Cost:** the repository is public, so Actions minutes are free and unlimited. Hourly runs (about 3–5 minutes each, mostly install time with a warm pip cache) would not fit the 2,000-minute private-repo quota.
 
 **Secrets:** `HOPSWORKS_API_KEY`, `HOPSWORKS_PROJECT`, `OPENWEATHER_API_KEY`, `AQICN_TOKEN` and `GROQ_API_KEY`, set as repository secrets. City settings use the defaults in `config.py`.
+
+**Found in the first CI runs (2026-12-12):**
+- **Hopsworks free tier runs about one Spark job at a time.** Each write starts an offline materialisation job. With `wait_for_job=False`, one hourly run fired 5–6 at once, and the extras were refused ("exceeded quota: small"). The rows were silently not committed. One lost write was the hourly `drift_log` row, so the 24 h retrain cooldown didn't see it and a second retrain was requested 8 minutes later.
+  - **Fix:** `feature_store.insert` waits for each job, so writes run one after another. If a job is refused, it re-runs the materialisation job up to 4 times, 60 s apart. Re-running works because the rows are already uploaded and wait for the next job run. We checked this: a write with no job made no HUDI commit, and a manual job run then committed it.
+  - All agent and pipeline writes use it. `run_agents.py --no-wait` keeps the old fire-and-forget behaviour for quick local runs.
+  - An hourly run now takes longer (each job takes about 1–1.5 minutes), which is fine with free minutes.
+- **One skipped run left a hole in the feature store.** The last local run and the first CI run were more than 24 h apart, and each run wrote only its newest 24 rows, so 2026-12-11 03:00 was never written. `add_targets` then refused the incomplete index and training failed.
+  - **Fix 1:** hourly runs fetch 96 h and rewrite the newest 48 h (an idempotent upsert), so one missed or late cron run heals itself.
+  - **Fix 2:** `make_dataset` reindexes to a complete hourly index. A missing hour becomes a NaN row, the 24 h shift stays aligned and the models mask it out. There is a unit test for this.
+- **AQICN has no live Karachi station right now.** Its map API returns no stations within 3° of the city, and the US Consulate station last reported in March 2025. The fetcher fails cleanly and fusion uses the other AQI sources (D7), so nothing breaks.

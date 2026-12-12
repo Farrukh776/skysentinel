@@ -145,3 +145,15 @@ def test_refit_serves_all_data_but_keeps_holdout_fits(df):
     # test scores always come from the holdout fit
     rescored = T.rescore_on_test(served, df, test)
     assert all(m["scored_on"] == "test" for m in rescored.metrics.values())
+
+
+def test_make_dataset_tolerates_missing_hours():
+    """A skipped CI run leaves a hole in the store: targets must stay aligned to t+24 h."""
+    feats = _feats(days=5)
+    hole = feats.index[50]
+    df = M.make_dataset(feats.drop(index=hole))
+    assert len(df) == len(feats) and df.loc[hole].drop(df.filter(like="target_").columns).isna().all()
+    origin = hole - pd.Timedelta(hours=24)
+    assert np.isnan(df.loc[origin, "target_temperature_c"])  # its target was the missing hour
+    ok = feats.index[10]
+    assert df.loc[ok, "target_temperature_c"] == feats.loc[ok + pd.Timedelta(hours=24), "temperature_c"]

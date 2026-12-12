@@ -7,6 +7,7 @@ Two feature groups, both keyed by `ts_unix` (hour start, UTC seconds) with event
 Inserts are upserts on the primary key, so re-writing recent hours (late data) is safe.
 """
 import logging
+import time
 
 import pandas as pd
 
@@ -19,6 +20,42 @@ log = logging.getLogger(__name__)
 RAW_FG = ("raw_observations", 2)
 FEATURE_FG = ("weather_aqi_features", 2)
 INT_COLUMNS = {"n_fallback", "n_imputed", "hour", "day_of_week", "month", "day_of_year", "is_weekend"}
+
+
+JOB_RETRIES = 4       # the free tier runs ~1 Spark job at a time; refused jobs are re-run
+JOB_RETRY_PAUSE_S = 60
+
+
+def insert(fg, df: pd.DataFrame, wait: bool = True):
+    """Upsert into an offline group. With `wait`, block until the materialisation job finishes and
+    re-run it if it failed (D18).
+
+    The free tier refuses a Spark job when another is running ("exceeded quota: small"). The rows
+    are already uploaded at that point and wait for the next job run, so re-running the
+    materialisation job recovers them (verified 2026-12-12). Without `wait` a refused job is silent
+    and the rows only land with that group's next successful write.
+    """
+    from hopsworks_common.client.exceptions import JobExecutionException
+
+    if not wait:
+        fg.insert(df, write_options={"wait_for_job": False})
+        return
+    try:
+        fg.insert(df, write_options={"wait_for_job": True})
+        return
+    except JobExecutionException as e:
+        log.warning("%s: materialisation failed (%s); re-running the job", fg.name, str(e)[:120])
+    job = fg.materialization_job
+    for attempt in range(1, JOB_RETRIES + 1):
+        time.sleep(JOB_RETRY_PAUSE_S)
+        try:
+            job.run(await_termination=True)
+            if job.get_executions()[0].final_status == "SUCCEEDED":
+                log.info("%s: materialised on retry %d", fg.name, attempt)
+                return
+        except JobExecutionException as e:
+            log.warning("%s: retry %d failed (%s)", fg.name, attempt, str(e)[:120])
+    raise RuntimeError(f"{fg.name}: materialisation failed after {JOB_RETRIES} retries")
 
 
 def login():
@@ -110,11 +147,10 @@ def feature_group(fs):
 
 
 def write(fs, raw: pd.DataFrame, feats: pd.DataFrame, wait: bool = False):
-    """Upsert raw and feature rows. Returns the two frames that were written."""
+    """Upsert raw and feature rows (see `insert` for `wait`). Returns the two frames written."""
     raw_df = to_store_frame(raw, RAW_COLUMNS)
     feat_df = to_store_frame(feats, feature_columns())
-    opts = {"wait_for_job": wait}
-    raw_group(fs).insert(raw_df, write_options=opts)
-    feature_group(fs).insert(feat_df, write_options=opts)
+    insert(raw_group(fs), raw_df, wait)
+    insert(feature_group(fs), feat_df, wait)
     log.info("wrote %d raw rows and %d feature rows", len(raw_df), len(feat_df))
     return raw_df, feat_df

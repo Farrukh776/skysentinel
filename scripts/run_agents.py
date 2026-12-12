@@ -39,14 +39,16 @@ def load_inputs(a, log):
         from skysentinel.features import build_features
         from skysentinel.ingest import collect_live
 
-        raw, status = collect_live(hours=72)
+        # Rewrite the last 48 h (upsert), so one skipped or late cron run leaves no hole; 96 h fetched
+        # keeps >= 48 h of context behind every written row (24 h lags/rolling windows, offsets).
+        raw, status = collect_live(hours=96)
         log.info("ingest sources: %s", status)
-        fresh = build_features(raw).tail(24)
-        store.write(fs, raw.tail(24), fresh, wait=False)
+        fresh = build_features(raw).tail(48)
+        store.write(fs, raw.tail(48), fresh, wait=not a.no_wait)
         feats = pd.concat([feats[~feats.index.isin(fresh.index)], fresh]).sort_index()
         feats = feats.reindex(pd.date_range(feats.index.min(), feats.index.max(), freq="h", name="timestamp"))
     fc, version = T.load_champion(project.get_model_registry())
-    return feats, fc, version, HopsworksSink(fs, wait=a.wait)
+    return feats, fc, version, HopsworksSink(fs, wait=not a.no_wait)
 
 
 def main(argv=None):
@@ -55,7 +57,8 @@ def main(argv=None):
     p.add_argument("--ingest", action="store_true", help="fetch + build features in-process first")
     p.add_argument("--local", action="store_true", help="dry run with cached data, local model and JSONL logs")
     p.add_argument("--hindcast-days", type=int, default=0, help="seed the ledger with out-of-sample hindcasts")
-    p.add_argument("--wait", action="store_true", help="wait for Hopsworks log ingestion jobs")
+    p.add_argument("--no-wait", action="store_true",
+                   help="do not wait for (or retry) Hopsworks jobs: faster, but a refused job loses rows until the next write")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("agents")

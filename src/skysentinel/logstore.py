@@ -115,7 +115,9 @@ class HopsworksSink:
 
     def write(self, table: str, rows: list[dict]):
         if rows:
-            self._group(table).insert(to_frame(table, rows), write_options={"wait_for_job": self.wait})
+            from .feature_store import insert
+
+            insert(self._group(table), to_frame(table, rows), self.wait)
             log.info("logged %d rows to %s", len(rows), table)
 
     def read(self, table: str, since: pd.Timestamp | None = None) -> pd.DataFrame:

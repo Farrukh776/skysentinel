@@ -55,10 +55,18 @@ def feature_list(df: pd.DataFrame) -> list[str]:
 
 # ----------------------------------------------------------------------------- dataset
 def make_dataset(feats: pd.DataFrame) -> pd.DataFrame:
-    """Features + target_* columns (+ wind vector targets). Needs a gap-free hourly index."""
-    from .features import add_targets
+    """Features + target_* columns (+ wind vector targets).
 
-    df = add_targets(feats)
+    Missing hours (e.g. a skipped CI run) become all-NaN rows, so the 24 h shift stays aligned;
+    rows with NaN inputs or targets are masked out by the models.
+    """
+    from .features import add_targets, hourly_index
+
+    full = hourly_index(feats.index.min(), feats.index.max())
+    if len(full) != len(feats.index):
+        logging.getLogger(__name__).warning("features miss %d hour(s); filled with NaN rows",
+                                            len(full.difference(feats.index)))
+    df = add_targets(feats.reindex(full))
     df["target_wind_u"] = df["wind_u"].shift(-HORIZON_H)
     df["target_wind_v"] = df["wind_v"].shift(-HORIZON_H)
     return df
