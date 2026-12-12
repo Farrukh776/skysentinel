@@ -7,7 +7,6 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 **Next session, start here:**
 - Check that the hourly cron (`7 * * * *`) and the daily cron (01:20 UTC) fired on their own: `gh run list --workflow hourly.yml`. On 2026-12-12 only manual dispatches had run, because GitHub often skips or delays the first slots of a new schedule.
 - Step 8: the dashboard reads `app/assets/` (refreshed by CI commits) and the Hopsworks log groups.
-- Open item: the EDA figures and notebook still come from the v1 data. Refresh them (`eda.load(refresh=True)`, `run_all`, re-run the notebook) before Step 8.
 - AQICN has no live Karachi station at the moment (D18); the pipeline carries on without it.
 - C: is nearly full. Keep `TMP`, `TEMP`, `MPLCONFIGDIR` and `NUMBA_CACHE_DIR` pointed at `D:\ds\.tmp`.
 
@@ -36,6 +35,7 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 ### 4. EDA ✅ (2026-12-11)
 - [x] `notebooks/01_eda.ipynb` (executed, no errors): overview, missing data, distributions, seasonality, daily cycle, AQI sources and regime shift, correlations, autocorrelation, wind regimes, persistence baseline, implications for modelling
 - [x] 8 figures and `eda_summary.json` in `app/assets/eda/`, built by `skysentinel.eda` (smoke-tested)
+- [x] Refreshed on v2 data (2026-12-12): 17,789 rows, new NWP-vs-persistence figure and notebook section 11; findings unchanged (AQI Dec peak 181 → 179)
 
 ### 5. Training pipeline ✅ (2026-12-11)
 - [x] Time-based split: last 150 days are validation, with a 24 h purge gap (D13)

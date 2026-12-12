@@ -253,6 +253,67 @@ def fig_wind_rose(f):
     return fig
 
 
+NWP_TARGETS = ["temperature_c", "humidity_pct", "wind_speed_ms", "wind_dir_deg", "precip_mm"]
+
+
+def _rmse(err):
+    return float(np.sqrt(np.nanmean(np.square(err))))
+
+
+def nwp_vs_persistence(f):
+    """24 h-ahead RMSE of the raw day-ahead NWP forecast vs persistence, on the same hours.
+
+    `nwp24_<m>` at origin t is the forecast for t+24 published by t (D14), so both forecasts
+    are scored against the value observed at t+24.
+    """
+    out = {}
+    for c in NWP_TARGETS:
+        y = f[c].shift(-24)
+        d = pd.DataFrame({"y": y, "pers": f[c], "nwp": f[f"nwp24_{c}"]}).dropna()
+        if c == "wind_dir_deg":
+            e_p, e_n = ((d["pers"] - d["y"] + 180) % 360 - 180), ((d["nwp"] - d["y"] + 180) % 360 - 180)
+        else:
+            e_p, e_n = d["pers"] - d["y"], d["nwp"] - d["y"]
+        rp, rn = _rmse(e_p), _rmse(e_n)
+        out[c] = {"rmse_persistence": rp, "rmse_nwp": rn, "skill_vs_persistence": 1 - rn / rp,
+                  "nwp_bias": float(np.mean(e_n)) if c != "wind_dir_deg" else None, "hours": int(len(d))}
+    return out
+
+
+def fig_nwp(f, scores, days=10):
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(15, 4.8), constrained_layout=True,
+                                  gridspec_kw={"width_ratios": [1, 2.1]})
+    names = [LABELS[c].split(" (")[0] for c in NWP_TARGETS]
+    skill = [scores[c]["skill_vs_persistence"] * 100 for c in NWP_TARGETS]
+    ypos = np.arange(len(names))[::-1]
+    ax.barh(ypos, skill, height=0.26, color=BLUE)
+    ax.axvline(0, color=AXIS, linewidth=1)
+    for y, v in zip(ypos, skill):
+        ax.text(v + (1.5 if v >= 0 else -1.5), y, f"{v:+.0f}%", va="center", ha="left" if v >= 0 else "right",
+                color=INK, fontsize=8)
+    ax.set_yticks(ypos, names)
+    ax.grid(axis="y", visible=False)
+    lo, hi = min(0, min(skill)), max(0, max(skill))
+    ax.set_xlim(lo - 12 if lo < 0 else 0, hi + 14)
+    ax.set_xlabel("RMSE reduction vs persistence (%)")
+    ax.set_title("Raw day-ahead forecast vs 'same as 24 h ago'", loc="left")
+
+    # the last `days` days of temperature at VALID time: observed, NWP issued 24 h earlier, persistence
+    end = f.index.max()
+    w = f.loc[end - pd.Timedelta(days=days):]
+    valid = w.index + pd.Timedelta(hours=24)
+    obs = f["temperature_c"].reindex(valid)
+    local = valid.tz_convert(settings.tz).tz_localize(None)
+    ax2.plot(local, w["temperature_c"].values, color=ORANGE, linewidth=1.4, label="persistence (value 24 h before)")
+    ax2.plot(local, w["nwp24_temperature_c"].values, color=BLUE, linewidth=2, label="day-ahead forecast (issued 24 h before)")
+    ax2.plot(local, obs.values, color=INK, linewidth=1.2, label="observed")
+    ax2.set_ylabel("temperature (°C)")
+    ax2.legend(loc="upper left", ncols=3)
+    ax2.set_title(f"Temperature, last {days} days (Karachi time): the forecast leads, persistence lags a day",
+                  loc="left")
+    return fig
+
+
 # ----------------------------------------------------------------------------- numbers
 def persistence_baseline(f):
     """Skill of the 24h persistence forecast (value 24h ago) on the full history."""
@@ -270,7 +331,7 @@ def persistence_baseline(f):
     return rows
 
 
-def summary(f, raw, cm, acf_vals, missing):
+def summary(f, raw, cm, acf_vals, missing, nwp=None):
     local = _local(f)
     out = {"rows": int(len(f)), "start": str(f.index.min()), "end": str(f.index.max()), "metrics": {}}
     for c in TARGETS:
@@ -294,6 +355,8 @@ def summary(f, raw, cm, acf_vals, missing):
     pairs = cm.where(np.triu(np.ones(cm.shape, dtype=bool), 1)).stack().sort_values(key=abs, ascending=False)
     out["top_correlations"] = [[a, b, round(float(v), 2)] for (a, b), v in pairs.head(10).items()]
     out["missing_pct_overall"] = {k: float(raw[v].isna().mean() * 100) for k, v in MISSING_COLS.items()}
+    if nwp is not None:
+        out["nwp_vs_persistence"] = nwp
     return out
 
 
@@ -312,6 +375,8 @@ def run_all(f, raw, out_dir=FIG_DIR):
     paths["autocorrelation"] = _save(fig, "autocorrelation", out_dir)
     paths["aqi_sources"] = _save(fig_aqi_sources(raw), "aqi_sources", out_dir)
     paths["wind_rose"] = _save(fig_wind_rose(f), "wind_rose", out_dir)
-    s = summary(f, raw, cm, acf_vals, missing)
+    nwp = nwp_vs_persistence(f)
+    paths["nwp_vs_persistence"] = _save(fig_nwp(f, nwp), "nwp_vs_persistence", out_dir)
+    s = summary(f, raw, cm, acf_vals, missing, nwp)
     (Path(out_dir) / "eda_summary.json").write_text(json.dumps(s, indent=2))
     return paths, s
