@@ -2,11 +2,11 @@
 
 Rules: work one step at a time, and test each step before ticking it. Update this file at the end of every session.
 
-**Current step: 8. Dashboard (Streamlit).** Steps 1–7 are done and pushed. Model: `skysentinel_forecaster` v7 (registered by the first CI daily run).
+**Current step: 8. Dashboard (Streamlit): built, deployment pending.** Steps 1–7 are done and pushed. Model: `skysentinel_forecaster` v7 (registered by the first CI daily run).
 
 **Next session, start here:**
 - Check that the hourly cron (`7 * * * *`) and the daily cron (01:20 UTC) fired on their own: `gh run list --workflow hourly.yml`. On 2026-12-12 only manual dispatches had run, because GitHub often skips or delays the first slots of a new schedule.
-- Step 8: the dashboard reads `app/assets/` (refreshed by CI commits) and the Hopsworks log groups.
+- Step 8: deploy on Streamlit Community Cloud: entrypoint `app/streamlit_app.py`, Python 3.11, secrets `HOPSWORKS_API_KEY` and `HOPSWORKS_PROJECT`. Needs the user's Streamlit account.
 - AQICN has no live Karachi station at the moment (D18); the pipeline carries on without it.
 - C: is nearly full. Keep `TMP`, `TEMP`, `MPLCONFIGDIR` and `NUMBA_CACHE_DIR` pointed at `D:\ds\.tmp`.
 
@@ -71,10 +71,11 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Champion/challenger margin: replace only if ≥ 1% better, or within 1% when the champion is > 30 days staler (D19); 48 unit tests pass
 
 ### 8. Dashboard (Streamlit)
-- [ ] Forecast cards and charts for all six metrics, plus the news report
-- [ ] Agent Activity panel with alerts
-- [ ] EDA and SHAP pages
-- [ ] Drift events and failed LLM calls
+- [x] Forecast cards and charts for all six metrics, plus the news report (Watch page: hero, horizon rails, next-24 h path, track record; D20)
+- [x] Agent Activity panel with alerts (heartbeat, LLM calls, alerts log)
+- [x] EDA and SHAP pages (Data & EDA, Models & SHAP)
+- [x] Drift events and failed LLM calls (Agent activity page)
+- [x] Checked locally against live Hopsworks in the browser; 4 helper tests (52 unit tests pass)
 - [ ] Deployed to Streamlit Community Cloud with a public URL
 
 ### 9. Report and submission
@@ -94,3 +95,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-12 (Step 7):** Wrote the GitHub Actions workflows (D18). Chose the built-in `GITHUB_TOKEN` over a PAT for drift-triggered retrains, and committing `app/assets` back from CI so the dashboard sees fresh training results. The repo is public, so hourly runs cost nothing.
 - **2026-12-12 (Step 7, CI runs):** Set the secrets and pushed. The first runs found three real problems. (1) Hopsworks' free tier allows about one Spark job at a time, so parallel writes were silently refused; one lost `drift_log` row let a second retrain through the cooldown. (2) A gap of more than 24 h between runs left a missing hour, which broke training. (3) AQICN has no live Karachi station. Fixed (1) with waited, retried writes, proven by a manual job re-run committing a pending write. Fixed (2) with 48 h rewrites and gap-tolerant targets. (3) was already handled by fusion. After the fixes, the hourly, fast-train and full daily runs all pass on CI.
 - **2026-12-12 (D19):** Added a champion/challenger margin after CI registered v6 and v7 for 0.1–0.4% gains. A fast retrain on the same data now keeps v7 for all 8 targets.
+- **2026-12-12 (EDA refresh + Step 8):** Refreshed the EDA on v2 data and added the NWP-vs-persistence analysis (findings unchanged). Built the Streamlit dashboard with the dataviz skill's method (D20): four pages, horizon rails against seasonal normals, a run heartbeat, drift on a log scale and SHAP. Checked in the browser against live Hopsworks; fixed the masthead padding, a rail-scale bug for near-zero rain, the compass being stripped by the sanitiser, and thick bars. The hourly cron had still not fired about 2 h after the push.

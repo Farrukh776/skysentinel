@@ -394,3 +394,46 @@ These came from an honest self-review before writing the agents.
 - Feature-version changes still replace outright (D15).
 
 **Check:** a fast retrain on the same data as v7 now keeps v7 for all 8 targets and registers nothing. One of those, UV, has a 0.4% better challenger, which is correctly not enough. There is a unit test for the rule.
+
+## D20: Dashboard design (2026-12-12)
+**Concept: a Karachi "24-hour watch board",** laid out like a harbour-master's watch log rather than a generic metrics template. Flat surfaces on a warm chart-paper plane (`#f4f2ec`), white cards, a heavy rule under the masthead, and monospace only for metadata (coordinates, timestamps, kickers). No gradients, glows or decorative colour.
+
+**Design method:** the dataviz skill's procedure.
+- The chart form is picked from each block's job: one hero number, rails, lines and bars.
+- Colour is assigned by its job:
+  - categorical slots in fixed order: blue is always "forecast", orange is always "observed"
+  - one blue ramp for the normal-range band
+  - status colours only for alerts and LLM outcomes, always with an icon and a label
+- The palette was validated with the skill's script. All-pairs CVD ΔE is at least 12.6 and normal-vision ΔE at least 23. Orange and aqua are below 3:1 against white, so every chart has direct labels or a table view.
+- Thin marks (bars at most about 24 px, 2 px lines), a single y-axis, hairline grids and hover tooltips everywhere.
+
+**The signature element is the horizon rail.** For each metric, one line shows the value now, the forecast for the same hour tomorrow, and the **normal range for that local hour at this time of year**: the interquartile range of all history within ±15 days of the day of year. It answers "is tomorrow unusual for Karachi?", which a bare number cannot.
+- Rails keep a minimum span per metric, so a 0.4% rain chance doesn't look large when the normal is exactly 0.
+- "Above" and "below normal" are judged on displayed (rounded) values.
+- Wind direction is circular, so it gets a compass instead. The compass is an SVG data-URI `<img>`, because Streamlit's HTML sanitiser strips inline `<svg>`.
+
+**Pages (`app/streamlit_app.py`, `app/views/`):**
+- **Watch:**
+  - the AQI hero with its EPA category
+  - the agent's bulletin
+  - the rails
+  - active alerts, with the three audience messages
+  - the next 24 hours: observed values flowing into the forecast path assembled from the hourly runs
+  - "what we said vs what happened": the ledger against actuals, with live RMSE against the expected test RMSE
+- **Agent activity:**
+  - a run heartbeat, one cell per hour, which makes skipped cron runs visible
+  - LLM call outcomes and latency
+  - failed calls
+  - the alerts log
+  - PSI drift on a log scale with the 0.10 and 0.25 thresholds
+  - the model-drift table and retrain decisions
+- **Models & SHAP:**
+  - test and winter-backtest skill against persistence
+  - registry decisions
+  - every model family per metric, with the deployed one highlighted and the rest grey
+  - interactive SHAP top features, with the original plots kept
+- **Data & EDA:** sources and fusion, two years day by day, and the refreshed EDA figures with their findings.
+
+**Data access:** Hopsworks via the same `feature_store`/`logstore` code, cached for 10–15 minutes. Training, SHAP and EDA outputs come from `app/assets/`, which CI keeps fresh (D18). If Hopsworks is unreachable, the app falls back to the local snapshot and says so in the masthead. `app/requirements.txt` is a slim dependency set for Streamlit Cloud, without torch or scikit-learn. Secrets come from `st.secrets` and are copied into the environment before `skysentinel.config` is imported.
+
+**Not done:** a dedicated dark theme. The app pins Streamlit's light theme. A real dark mode needs its own validated steps, not an automatic colour flip.

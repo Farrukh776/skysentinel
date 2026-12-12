@@ -1,0 +1,8 @@
+# Dashboard only (Streamlit Community Cloud). No torch/scikit-learn: the app reads logs and assets.
+streamlit>=1.40
+plotly>=5.24
+pandas>=2.1
+numpy>=1.26
+python-dotenv>=1.0
+requests>=2.31
+hopsworks[python]>=4.2
