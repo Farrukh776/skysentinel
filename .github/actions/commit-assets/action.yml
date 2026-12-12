@@ -1,0 +1,28 @@
+name: Commit dashboard assets
+description: Commit refreshed app/assets (training metrics, SHAP) back to the branch, if they changed
+inputs:
+  message:
+    description: Commit message
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Commit and push app/assets
+      shell: bash
+      env:
+        MESSAGE: ${{ inputs.message }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add app/assets
+        if git diff --cached --quiet; then
+          echo "assets unchanged; nothing to commit"
+          exit 0
+        fi
+        git commit -m "$MESSAGE [skip ci]"
+        for i in 1 2 3; do
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
+          sleep 5
+        done
+        echo "push failed after 3 attempts" >&2
+        exit 1

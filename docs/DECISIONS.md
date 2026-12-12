@@ -355,3 +355,21 @@ These came from an honest self-review before writing the agents.
 - **24-hour cooldown**, read from the drift log.
 
 **Logging:** daily runs log a full snapshot to `drift_log`. Hourly runs log only significant events, with the action taken.
+
+## D18: CI/CD on GitHub Actions (2026-12-12)
+**Workflows (`.github/workflows/`):**
+- `hourly.yml`: cron `7 * * * *`. Runs `run_agents.py --mode hourly --ingest` (fetch, features, Hopsworks write, agents in one process, D16). Minute 7 gives the sources time to publish the last hour.
+- `daily.yml`: cron `20 1 * * *` (06:20 Karachi). Runs `train.py --reason scheduled`, then `run_agents.py --mode daily`. The agent run goes ahead even if training fails, because it uses the registered champion.
+- `train.yml`: `workflow_dispatch` only, with `reason` and `fast` inputs. The Drift Agent dispatches it with `reason="drift: ..."`.
+- `tests.yml`: unit tests (`-m "not live"`) on push and pull request. No secrets needed.
+- A shared composite action (`.github/actions/setup`) installs Python 3.11 with a pip cache. `requirements.txt` already pulls CPU-only PyTorch.
+
+**No personal access token.** The Drift Agent uses the built-in `GITHUB_TOKEN` with `permissions: actions: write`. GitHub does not start runs for most events made with this token, but `workflow_dispatch` is an exception, so a PAT (`GH_DISPATCH_TOKEN`) is not needed. The code still prefers `GH_DISPATCH_TOKEN` if one is set.
+
+**Concurrency:** `daily.yml` and `train.yml` share the `training` group, so two trainings never run at once. Hourly runs queue in their own group instead of overlapping.
+
+**Dashboard assets are committed back.** Training writes metrics and SHAP plots to `app/assets/`. CI commits them back to `main` as `github-actions[bot]` with `[skip ci]`, only when they changed. Streamlit Community Cloud serves straight from the repo, so the dashboard picks them up without extra storage. The daily commit also keeps the repo active, so GitHub does not disable scheduled workflows after 60 days without activity.
+
+**Cost:** the repository is public, so Actions minutes are free and unlimited. Hourly runs (about 3–5 minutes each, mostly install time with a warm pip cache) would not fit the 2,000-minute private-repo quota.
+
+**Secrets:** `HOPSWORKS_API_KEY`, `HOPSWORKS_PROJECT`, `OPENWEATHER_API_KEY`, `AQICN_TOKEN` and `GROQ_API_KEY`, set as repository secrets. City settings use the defaults in `config.py`.

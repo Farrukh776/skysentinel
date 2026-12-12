@@ -5,7 +5,7 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 **Current step: 7. CI/CD (GitHub Actions).** Steps 1–6 are done and pushed. Model: `skysentinel_forecaster` v5 (served refits, holdout scores in D15).
 
 **Next session, start here:**
-- Step 7: workflows `hourly.yml` (`run_agents.py --mode hourly --ingest`), `daily.yml` (`train.py` then `run_agents.py --mode daily`) and `train.yml` (`workflow_dispatch` with a `reason` input, which the Drift Agent calls). Add repository secrets (Hopsworks, OpenWeather, AQICN, Groq) and a `GH_DISPATCH_TOKEN` with Actions write access.
+- Step 7: workflows are written (`tests`, `hourly`, `daily`, `train`; D18). Still to do: set the repository secrets, push, and check one real run of each workflow. No `GH_DISPATCH_TOKEN` is needed: the built-in `GITHUB_TOKEN` can dispatch `train.yml`.
 - Open item: the EDA figures and notebook still come from the v1 data. Refresh them (`eda.load(refresh=True)`, `run_all`, re-run the notebook) before Step 8.
 - Expect the first CI runs to request a retrain: real data drift on 8 features (humid, warm week; low AQI vs the 2024-25 winter).
 - C: is nearly full. Keep `TMP`, `TEMP`, `MPLCONFIGDIR` and `NUMBA_CACHE_DIR` pointed at `D:\ds\.tmp`.
@@ -61,6 +61,7 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] Winter 2025-26 backtest: weather skill holds (+14% to +65%), AQI has no winter skill (−3%)
 - [x] Feature versioning in champion/challenger; serving refits on all data, with holdout fits kept for scoring
 ### 7. CI/CD (GitHub Actions)
+- [x] Workflows written: `tests.yml`, `hourly.yml`, `daily.yml`, `train.yml`, plus shared setup and commit-assets actions; YAML parses, 43 unit tests pass locally (2026-12-12)
 - [ ] Hourly job: ingestion, then the agents
 - [ ] Daily job: training, then the report
 - [ ] Training triggered by drift (`workflow_dispatch` called from the Drift Agent)
@@ -87,3 +88,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-11 (Step 5):** Built and ran the training pipeline (about 8 minutes). The deployed models beat persistence on all 8 targets, but only by 2–24%. SARIMAX and the LSTM underperform persistence on most targets, and rain events are not predictable from current features. These are honest findings for the report. Model v1 registered. Proposed next improvement: NWP forecast features (D13). C: is critically low; the Codex app's runtime cache on C: keeps growing.
 - **2026-12-11 (NWP):** Added day-ahead forecasts from Open-Meteo's Previous Runs API, aligned to origin with no leakage. Moved to feature groups v2 and re-backfilled. Retrained: v2 registered after replacing v1 on 7 of 8 targets. Champion/challenger was exercised for real for the first time (rain probability kept v1). Live forecast from v2 verified.
 - **2026-12-11 (self-review + Step 6):** Found and fixed two small future leaks (fusion offset, interpolation), optimistic scores (no separate test set), a missing winter evaluation, champions kept across feature changes, and served models that never saw the last 6 months. Built the LangGraph agent layer with six Hopsworks log groups. The first real run worked: Groq report written, real data drift detected. Log history is now prefetched once per run (repeat reads had hung). A real hourly run takes about 24 s with 0 errors; model drift is measured on 168 matched forecasts per metric. Added an absolute floor so tiny errors (UV 0.12 -> 0.23) no longer request a retrain. 43 unit tests pass.
+- **2026-12-12 (Step 7):** Wrote the GitHub Actions workflows (D18). Chose the built-in `GITHUB_TOKEN` over a PAT for drift-triggered retrains, and committing `app/assets` back from CI so the dashboard sees fresh training results. The repo is public, so hourly runs cost nothing.

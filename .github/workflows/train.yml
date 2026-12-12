@@ -1,0 +1,43 @@
+name: Train (on demand / drift)
+
+# Retraining on request. The Drift Agent dispatches this workflow with reason "drift: ...".
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why training runs (manual, or drift: ...)"
+        required: false
+        default: manual
+      fast:
+        description: Skip SARIMAX and the LSTM
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write         # commit refreshed training/SHAP assets for the dashboard
+
+concurrency:
+  group: training         # never two trainings at once (shared with daily.yml)
+  cancel-in-progress: false
+
+env:
+  HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+  HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+  MPLBACKEND: Agg
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Train, champion/challenger, register
+        env:
+          REASON: ${{ inputs.reason }}
+          FAST: ${{ inputs.fast && '--fast' || '' }}
+        run: python scripts/train.py --reason "$REASON" $FAST
+      - uses: ./.github/actions/commit-assets
+        with:
+          message: "Update training assets (${{ inputs.reason }})"

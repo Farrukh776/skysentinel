@@ -1,0 +1,44 @@
+name: Daily training and report
+
+# Retrain (register only if the challenger beats the champion), then the daily agent run:
+# news report plus a full drift snapshot. The agents run even if training fails,
+# because they use the registered champion.
+on:
+  schedule:
+    - cron: "20 1 * * *"  # 01:20 UTC = 06:20 Karachi: a morning report
+  workflow_dispatch:
+
+permissions:
+  contents: write         # commit refreshed training/SHAP assets for the dashboard
+  actions: write          # the Drift Agent can dispatch train.yml (D18)
+
+concurrency:
+  group: training
+  cancel-in-progress: false
+
+env:
+  HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+  HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+  OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+  AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  MPLBACKEND: Agg
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Train, champion/challenger, register
+        id: train
+        run: python scripts/train.py --reason scheduled
+      - uses: ./.github/actions/commit-assets
+        if: steps.train.outcome == 'success'
+        with:
+          message: "Update training assets (daily)"
+      - name: Daily agent run (report + drift snapshot)
+        if: ${{ !cancelled() }}
+        run: python scripts/run_agents.py --mode daily

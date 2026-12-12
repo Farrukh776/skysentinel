@@ -1,0 +1,22 @@
+name: Tests
+
+# Unit tests only (no API keys, no Hopsworks). Live tests run locally.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "app/assets/**", "**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Unit tests
+        run: python -m pytest -q -m "not live"
