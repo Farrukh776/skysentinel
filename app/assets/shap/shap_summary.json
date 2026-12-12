@@ -3,21 +3,21 @@
     "model": "rf_recent (trained from 2025-04-01)",
     "deployed": true,
     "top_features": {
-      "pm2_5": 0.1104,
-      "aqi": 0.07068,
-      "pm2_5_roll6": 0.02388,
-      "no2": 0.023,
-      "aqi_roll6": 0.02281,
-      "so2": 0.01533,
-      "co": 0.01247,
-      "nwp24_humidity_pct": 0.0095,
+      "pm2_5": 0.11047,
+      "aqi": 0.07059,
+      "pm2_5_roll6": 0.02389,
+      "aqi_roll6": 0.0228,
+      "no2": 0.02275,
+      "so2": 0.01531,
+      "co": 0.01244,
+      "nwp24_humidity_pct": 0.00946,
       "nwp24_precip_mm_sum24": 0.00872,
       "nwp24_pressure_hpa": 0.00825,
-      "aqi_roll24": 0.00727,
+      "aqi_roll24": 0.00726,
       "doy_sin": 0.00656,
       "doy_cos": 0.0063,
-      "day_of_year": 0.0054,
-      "aqi_roll24_max": 0.00452
+      "day_of_year": 0.00537,
+      "aqi_roll24_max": 0.00451
     }
   },
   "temperature_c": {
@@ -147,24 +147,24 @@
     }
   },
   "wind_dir_deg": {
-    "model": "rf",
+    "model": "ridge",
     "deployed": true,
     "top_features": {
-      "nwp24_wind_u": 0.54736,
-      "nwp24_wind_v": 0.52261,
-      "nwp24_wind_speed_ms": 0.13193,
-      "wind_v": 0.09995,
-      "wind_u": 0.07584,
-      "wind_speed_ms": 0.04542,
-      "uv_index_roll6": 0.02269,
-      "wind_v_roll6": 0.01874,
-      "wind_u_roll6": 0.01774,
-      "doy_cos": 0.0126,
-      "co": 0.01159,
-      "uv_index": 0.00848,
-      "wind_speed_ms_roll6": 0.00832,
-      "wind_v_lag24": 0.00801,
-      "uv_index_roll24": 0.00694
+      "nwp24_wind_u": 0.43119,
+      "nwp24_wind_v": 0.35707,
+      "nwp24_shortwave_wm2": 0.15612,
+      "hour_sin": 0.14254,
+      "hour_cos": 0.09806,
+      "wind_v": 0.08503,
+      "uv_index_roll6": 0.08474,
+      "uv_index_lag24": 0.08299,
+      "pressure_hpa_lag24": 0.0811,
+      "pressure_hpa_roll24": 0.06876,
+      "pressure_hpa_diff3": 0.06699,
+      "wind_u": 0.06578,
+      "wind_u_roll6": 0.05136,
+      "wind_speed_ms_roll24": 0.0457,
+      "nwp24_temperature_c": 0.04226
     }
   }
 }
