@@ -4,10 +4,21 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 
 **Current step: 8. Dashboard (Streamlit): built, deployment pending.** Steps 1–7 are done and pushed. Model: `skysentinel_forecaster` v7 (registered by the first CI daily run).
 
-**Next session, start here:**
-- Check that the hourly cron (`7 * * * *`) and the daily cron (01:20 UTC) fired on their own: `gh run list --workflow hourly.yml`. On 2026-12-12 only manual dispatches had run, because GitHub often skips or delays the first slots of a new schedule.
-- Step 8: deploy on Streamlit Community Cloud: entrypoint `app/streamlit_app.py`, Python 3.11, secrets `HOPSWORKS_API_KEY` and `HOPSWORKS_PROJECT`. Needs the user's Streamlit account.
-- AQICN has no live Karachi station at the moment (D18); the pipeline carries on without it.
+**Next session, start here** (in this order):
+1. **Cron schedules: not proven yet.** Check `gh run list --workflow hourly.yml --event schedule` and the same for `daily.yml`. Up to 06:17 UTC on 2026-12-12, the slots at 04:07, 05:07 and 06:07 had all been skipped: only manual dispatches had run. Everything else checked out (workflows `active`, default branch `main`, repo not archived, valid cron). GitHub often delays new schedules, but if scheduled runs are still missing:
+   - push a small change to `hourly.yml`, which re-registers the schedule;
+   - if that fails, consider an external free trigger for `workflow_dispatch`.
+   Either way, the 48 h rewrite heals the gaps (D18).
+2. **Check the hourly workflow on CI with the new retry code.** So far it has passed locally, and the daily CI run used the same code, but no hourly run on GitHub has.
+3. **Test the slim dashboard install:** a fresh Python 3.11 venv with only `app/requirements.txt`, then `streamlit run app/streamlit_app.py`. Locally the app has only run in the full project venv.
+4. **Render the alert panel with test alert rows** (for example a LocalSink JSONL fixture). There were no real hazards in the last 8 days, so only the "no hazard" state has been seen.
+5. **Deploy on Streamlit Community Cloud** (needs the user's account): repo `Farrukh776/skysentinel`, branch `main`, entrypoint `app/streamlit_app.py`, Python 3.11, secrets `HOPSWORKS_API_KEY` and `HOPSWORKS_PROJECT`. Then check the public URL.
+6. Then **Step 9**: `docs/REPORT.md` and README (D1–D20 are the source material).
+
+**Known gaps (not bugs):**
+- The live API tests weren't re-run on 2026-12-12. `test_fetchers_live` for AQICN will fail while AQICN has no live Karachi station (D18).
+- The dashboard has no dark mode (light theme is pinned, D20), and the mobile layout hasn't been checked.
+- The first dashboard visit takes about 40 s (Hopsworks login and reads), with a spinner meanwhile.
 - C: is nearly full. Keep `TMP`, `TEMP`, `MPLCONFIGDIR` and `NUMBA_CACHE_DIR` pointed at `D:\ds\.tmp`.
 
 ## Steps
@@ -76,6 +87,8 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - [x] EDA and SHAP pages (Data & EDA, Models & SHAP)
 - [x] Drift events and failed LLM calls (Agent activity page)
 - [x] Checked locally against live Hopsworks in the browser; 4 helper tests (52 unit tests pass)
+- [ ] Slim install (`app/requirements.txt`) tested in a clean venv
+- [ ] Alert panel checked with real or fixture alerts
 - [ ] Deployed to Streamlit Community Cloud with a public URL
 
 ### 9. Report and submission
@@ -96,3 +109,4 @@ Rules: work one step at a time, and test each step before ticking it. Update thi
 - **2026-12-12 (Step 7, CI runs):** Set the secrets and pushed. The first runs found three real problems. (1) Hopsworks' free tier allows about one Spark job at a time, so parallel writes were silently refused; one lost `drift_log` row let a second retrain through the cooldown. (2) A gap of more than 24 h between runs left a missing hour, which broke training. (3) AQICN has no live Karachi station. Fixed (1) with waited, retried writes, proven by a manual job re-run committing a pending write. Fixed (2) with 48 h rewrites and gap-tolerant targets. (3) was already handled by fusion. After the fixes, the hourly, fast-train and full daily runs all pass on CI.
 - **2026-12-12 (D19):** Added a champion/challenger margin after CI registered v6 and v7 for 0.1–0.4% gains. A fast retrain on the same data now keeps v7 for all 8 targets.
 - **2026-12-12 (EDA refresh + Step 8):** Refreshed the EDA on v2 data and added the NWP-vs-persistence analysis (findings unchanged). Built the Streamlit dashboard with the dataviz skill's method (D20): four pages, horizon rails against seasonal normals, a run heartbeat, drift on a log scale and SHAP. Checked in the browser against live Hopsworks; fixed the masthead padding, a rail-scale bug for near-zero rain, the compass being stripped by the sanitiser, and thick bars. The hourly cron had still not fired about 2 h after the push.
+- **2026-12-12 (end of session):** No scheduled run by 06:17 UTC (three hourly slots skipped). The cron, the CI hourly run with retries, the slim dashboard install and the alert panel with data are all still unverified; they are first in the next-session list. Model v7 is in service; 52 unit tests pass.
