@@ -10,13 +10,13 @@
     "val_days": 150,
     "test_days": 30,
     "lstm_epochs": 12,
-    "reason": "scheduled",
-    "trained_at": "2026-12-18 06:50:14.801330+00:00",
+    "reason": "drift: data drift on 6 features (aqi, pm2_5, humidity_pct, pressure_hpa, nwp24_humidity_pct, nwp24_wind_speed_ms)",
+    "trained_at": "2026-12-18 07:19:31.694425+00:00",
     "served_fit_until": "2026-12-17 02:00:00+00:00",
     "decisions": {
-      "aqi": "replaced: rf 10.742 vs rf_recent (trained from 2025-04-01) 10.913 (>= 1% better)",
+      "aqi": "kept: rf 10.742 vs rf 10.742 (challenger not >= 1% better)",
       "temperature_c": "kept: rf 0.523 vs rf 0.522 (challenger not >= 1% better)",
-      "precip_mm": "replaced: lstm 0.053 vs lstm 0.054 (>= 1% better)",
+      "precip_mm": "kept: lstm 0.053 vs lstm 0.053 (challenger not >= 1% better)",
       "rain_prob": "kept: lstm 7.020 vs lstm 6.840 (challenger not >= 1% better)",
       "humidity_pct": "kept: rf 4.850 vs rf 4.833 (challenger not >= 1% better)",
       "uv_index": "kept: sarimax 0.490 vs sarimax 0.477 (challenger not >= 1% better)",
@@ -26,9 +26,9 @@
     "registry_version": 11
   },
   "decisions": {
-    "aqi": "replaced: rf 10.742 vs rf_recent (trained from 2025-04-01) 10.913 (>= 1% better)",
+    "aqi": "kept: rf 10.742 vs rf 10.742 (challenger not >= 1% better)",
     "temperature_c": "kept: rf 0.523 vs rf 0.522 (challenger not >= 1% better)",
-    "precip_mm": "replaced: lstm 0.053 vs lstm 0.054 (>= 1% better)",
+    "precip_mm": "kept: lstm 0.053 vs lstm 0.053 (challenger not >= 1% better)",
     "rain_prob": "kept: lstm 7.020 vs lstm 6.840 (challenger not >= 1% better)",
     "humidity_pct": "kept: rf 4.850 vs rf 4.833 (challenger not >= 1% better)",
     "uv_index": "kept: sarimax 0.490 vs sarimax 0.477 (challenger not >= 1% better)",
@@ -38,22 +38,22 @@
   "deployed": {
     "aqi": {
       "model": "rf",
-      "rmse": 30.841761613775333,
-      "mae": 22.29417425195629,
-      "r2": 0.5434389127951784,
+      "rmse": 30.841761613775326,
+      "mae": 22.294174251956274,
+      "r2": 0.5434389127951786,
       "n": 654,
-      "skill_vs_persistence": 0.1486372798116432,
+      "skill_vs_persistence": 0.14863727981164343,
       "scored_on": "test",
       "test_rows": 654,
       "val_rmse": 10.977420617844805
     },
     "temperature_c": {
       "model": "rf",
-      "rmse": 0.4940901091850666,
-      "mae": 0.36716606753711767,
+      "rmse": 0.49409010918506646,
+      "mae": 0.3671660675371175,
       "r2": 0.9813409143284647,
       "n": 654,
-      "skill_vs_persistence": 0.6546419177928915,
+      "skill_vs_persistence": 0.6546419177928917,
       "scored_on": "test",
       "test_rows": 654,
       "val_rmse": 0.5174780180322496
@@ -85,11 +85,11 @@
     },
     "humidity_pct": {
       "model": "rf",
-      "rmse": 5.267841666938512,
+      "rmse": 5.267841666938513,
       "mae": 3.8011523865547194,
       "r2": 0.9477491961282974,
       "n": 654,
-      "skill_vs_persistence": 0.7057119864745298,
+      "skill_vs_persistence": 0.7057119864745297,
       "scored_on": "test",
       "test_rows": 654,
       "val_rmse": 4.873409989354397
@@ -147,7 +147,7 @@
         },
         "rf": {
           "rmse": 10.977420617844805,
-          "mae": 7.690458459480863,
+          "mae": 7.690458459480862,
           "r2": 0.8153918437057339,
           "n": 3209,
           "skill_vs_persistence": 0.0723289602872228
@@ -169,7 +169,7 @@
         "rf_recent (trained from 2025-04-01)": {
           "rmse": 11.43485754777837,
           "mae": 7.9889004187949695,
-          "r2": 0.7996857746801841,
+          "r2": 0.799685774680184,
           "n": 3209,
           "skill_vs_persistence": 0.0336722478255842
         },
@@ -198,7 +198,7 @@
         },
         "rf": {
           "rmse": 32.769343161501936,
-          "mae": 24.102355023738582,
+          "mae": 24.10235502373859,
           "r2": 0.5514457619741508,
           "n": 559,
           "skill_vs_persistence": 0.1474792123939539
@@ -218,11 +218,11 @@
           "skill_vs_persistence": 0.2282687954969923
         },
         "rf_recent (trained from 2025-04-01)": {
-          "rmse": 34.04338850090054,
-          "mae": 25.454922539526233,
-          "r2": 0.5158888854543655,
+          "rmse": 34.043388500900534,
+          "mae": 25.45492253952623,
+          "r2": 0.5158888854543657,
           "n": 559,
-          "skill_vs_persistence": 0.1143338993848747
+          "skill_vs_persistence": 0.11433389938487493
         },
         "lstm": {
           "rmse": 32.24340473797792,
@@ -253,11 +253,11 @@
           "skill_vs_persistence": 0.3332430229419291
         },
         "rf": {
-          "rmse": 0.5324592834921765,
+          "rmse": 0.5324592834921766,
           "mae": 0.367508608944294,
           "r2": 0.9556808824178624,
           "n": 3209,
-          "skill_vs_persistence": 0.36299789549477124
+          "skill_vs_persistence": 0.36299789549477113
         },
         "sarimax": {
           "rmse": 0.9389692422607971,
@@ -290,11 +290,11 @@
           "skill_vs_persistence": 0.5978591997637535
         },
         "rf": {
-          "rmse": 0.5062151026238844,
-          "mae": 0.37942250199346983,
+          "rmse": 0.5062151026238842,
+          "mae": 0.3794225019934696,
           "r2": 0.9804636969237541,
           "n": 559,
-          "skill_vs_persistence": 0.6637189441555364
+          "skill_vs_persistence": 0.6637189441555366
         },
         "sarimax": {
           "rmse": 1.394938988378544,
@@ -478,11 +478,11 @@
           "skill_vs_persistence": -0.09935317133956367
         },
         "rf": {
-          "rmse": 3.3545203900815133,
+          "rmse": 3.354520390081513,
           "mae": 1.2739218073716998,
-          "r2": -1.1355724632143773,
+          "r2": -1.1355724632143764,
           "n": 559,
-          "skill_vs_persistence": -0.12819707504184863
+          "skill_vs_persistence": -0.1281970750418484
         },
         "sarimax": {
           "rmse": 3.612856938843637,
@@ -599,11 +599,11 @@
           "skill_vs_persistence": 0.12060525833131264
         },
         "rf": {
-          "rmse": 0.4621470736849265,
+          "rmse": 0.4621470736849266,
           "mae": 0.1998380283121052,
           "r2": 0.9647227914920502,
           "n": 3209,
-          "skill_vs_persistence": 0.17706063670979844
+          "skill_vs_persistence": 0.17706063670979832
         },
         "sarimax": {
           "rmse": 0.4589623650277592,
@@ -636,11 +636,11 @@
           "skill_vs_persistence": 0.03737428182492708
         },
         "rf": {
-          "rmse": 0.12568335662881466,
-          "mae": 0.03302014485886427,
+          "rmse": 0.12568335662881472,
+          "mae": 0.033020144858864266,
           "r2": 0.9945599849399182,
           "n": 559,
-          "skill_vs_persistence": 0.22927185591153587
+          "skill_vs_persistence": 0.22927185591153554
         },
         "sarimax": {
           "rmse": 0.17672980664236818,
@@ -715,11 +715,11 @@
           "skill_vs_persistence": 0.4640499823536821
         },
         "rf": {
-          "rmse": 0.43850966102441813,
-          "mae": 0.3040923022309899,
-          "r2": 0.6829790194131806,
+          "rmse": 0.4385096610244181,
+          "mae": 0.30409230223098976,
+          "r2": 0.6829790194131807,
           "n": 559,
-          "skill_vs_persistence": 0.5313795550966735
+          "skill_vs_persistence": 0.5313795550966736
         },
         "sarimax": {
           "rmse": 0.7753822086035298,
@@ -794,11 +794,11 @@
           "skill_vs_persistence": 0.5764815993714841
         },
         "rf": {
-          "rmse": 29.65190429016894,
-          "mae": 17.379517378704232,
+          "rmse": 29.651904290168936,
+          "mae": 17.37951737870423,
           "r2": null,
           "n": 559,
-          "skill_vs_persistence": 0.5668421144493003
+          "skill_vs_persistence": 0.5668421144493004
         },
         "sarimax": {
           "rmse": 83.05531270350997,
@@ -828,8 +828,8 @@
         "model": "rf",
         "rows": 2055,
         "rmse": 52.73842623621845,
-        "mae": 40.08460072007273,
-        "r2": 0.06655672611777885,
+        "mae": 40.084600720072736,
+        "r2": 0.06655672611777907,
         "n": 2055,
         "skill_vs_persistence": -0.10163333194205637,
         "persistence_rmse": 47.872939849456536
@@ -837,11 +837,11 @@
       "temperature_c": {
         "model": "rf",
         "rows": 2055,
-        "rmse": 0.720970419192528,
-        "mae": 0.5028474905494437,
+        "rmse": 0.7209704191925281,
+        "mae": 0.5028474905494438,
         "r2": 0.9672578718840221,
         "n": 2055,
-        "skill_vs_persistence": 0.4674531346163743,
+        "skill_vs_persistence": 0.46745313461637417,
         "persistence_rmse": 1.3538159100291942
       },
       "precip_mm": {
@@ -871,7 +871,7 @@
         "model": "rf",
         "rows": 2055,
         "rmse": 5.289705264229192,
-        "mae": 3.968431927576713,
+        "mae": 3.9684319275767135,
         "r2": 0.9355109761873354,
         "n": 2055,
         "skill_vs_persistence": 0.6493313951143411,
@@ -892,7 +892,7 @@
         "rows": 2055,
         "rmse": 0.5727377801337918,
         "mae": 0.4245428714546473,
-        "r2": 0.6348549870988827,
+        "r2": 0.6348549870988828,
         "n": 2055,
         "skill_vs_persistence": 0.47127045097759046,
         "persistence_rmse": 1.0832339164564397
@@ -918,7 +918,7 @@
         "skill_vs_persistence": 0.0
       },
       "rf_recent (trained from 2025-04-01)": {
-        "rmse": 49.06156865559173,
+        "rmse": 49.06156865559172,
         "skill_vs_persistence": -0.024828824172340447
       }
     }
